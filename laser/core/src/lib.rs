@@ -16,6 +16,7 @@ pub mod refmat;
 pub mod stats;
 pub mod svg;
 pub mod synthetic;
+pub mod synthetic_inclusions;
 pub mod testdata;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

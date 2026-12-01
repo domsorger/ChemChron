@@ -13,6 +13,15 @@ pub enum Shot {
     Epma(crate::epma::Page, bool),
     Combine(crate::combine::Page),
     Settings(crate::global::Page),
+    /// The inclusion session: Signal & selections with an inclusion selected,
+    /// or its Export page.
+    Inclusion(chemchron_laser::app::Page),
+    /// EPMA Mineral composition showing the garnet and glass analyses.
+    EpmaGarnet,
+    /// Combined results composition plot: garnet ternary.
+    GarnetTernary,
+    /// About > Inclusions.
+    HelpInclusions,
 }
 
 pub struct Tour {
@@ -53,6 +62,7 @@ pub fn plan() -> Vec<(String, Shot)> {
         (C::Concordia, "concordia"),
         (C::Ree, "ree"),
         (C::Composition, "composition"),
+        (C::Profiles, "profiles"),
         (C::Compare, "chemical_vs_upb"),
         (C::AgeDist, "age_distribution"),
         (C::LongTerm, "long_term"),
@@ -63,7 +73,23 @@ pub fn plan() -> Vec<(String, Shot)> {
     for p in crate::global::Page::ALL {
         v.push((format!("settings_{}", slug(&format!("{p:?}"))), Shot::Settings(p)));
     }
+    // inclusions, garnet and melt (demo inclusion session and EPMA garnet / glass)
+    v.push(("inclusion_signal".into(), Shot::Inclusion(chemchron_laser::app::Page::Signal)));
+    v.push(("inclusion_export".into(), Shot::Inclusion(chemchron_laser::app::Page::Export)));
+    v.push(("epma_garnet_glass".into(), Shot::EpmaGarnet));
+    v.push(("combined_garnet_ternary".into(), Shot::GarnetTernary));
+    v.push(("about_inclusions".into(), Shot::HelpInclusions));
     v
+}
+
+/// Opens the laser session whose name contains `part` (the open one stays when it matches).
+fn open_session(app: &mut ChemApp, part: &str) {
+    if app.laser.session.name.contains(part) {
+        return;
+    }
+    if let Some(k) = app.laser_waiting.iter().position(|w| w.name().contains(part)) {
+        crate::laser_sessions::switch_to(app, k);
+    }
 }
 
 pub fn start(app: &mut ChemApp, dir: PathBuf) {
@@ -78,8 +104,48 @@ pub fn start(app: &mut ChemApp, dir: PathBuf) {
 
 pub fn apply(app: &mut ChemApp, s: Shot, dark: bool) {
     app.dark = dark;
+    app.help_open = false;
     match s {
+        Shot::Inclusion(p) => {
+            app.part = Part::Laser;
+            open_session(app, "inclusion");
+            app.laser.page = p;
+            if let Some(sel) = app.laser.session.selections.iter().find(|x| x.label == "DEMO-GRT_3_incl").cloned() {
+                app.laser.selected = Some(sel.id);
+                let host = sel.inclusion.as_ref().and_then(|i| i.host.first().copied()).unwrap_or((sel.start - 5.0, sel.start));
+                app.laser.signal.x = (host.0 - 2.0, sel.end + 4.0);
+                let picks: Vec<chemchron_laser_core::drs::SeriesKey> = ["K39", "Rb85", "Zr90", "Al27", "Y89"]
+                    .iter()
+                    .filter_map(|n| app.laser.session.inputs.channel_index(n))
+                    .map(chemchron_laser_core::drs::SeriesKey::Raw)
+                    .collect();
+                app.laser.signal.picks = picks;
+            }
+        }
+        Shot::EpmaGarnet => {
+            app.part = Part::Epma;
+            app.epma.page = crate::epma::Page::Composition;
+            app.epma.show_refs = false;
+            app.epma.comp_table.search = "DEMO-".into();
+        }
+        Shot::GarnetTernary => {
+            app.part = Part::Combine;
+            app.combine.page = crate::combine::Page::Composition;
+            app.combine.comp_kind = 3;
+            app.combine.comp_x = "X_alm".into();
+            app.combine.comp_y = "X_prp".into();
+            app.combine.comp_z = "X_grs".into();
+            // zoomed into the corner the garnets lie in
+            let rows: Vec<&chemchron_core::row::Row> = app.data.rows.iter().collect();
+            app.combine.comp_tern_zoom = crate::plots::ternary_fit(&rows, ["X_alm", "X_prp", "X_grs"]);
+        }
+        Shot::HelpInclusions => {
+            app.help_open = true;
+            app.help_topic = 2;
+        }
         Shot::Laser(p) => {
+            open_session(app, "U–Pb");
+            app.epma.comp_table.search.clear();
             app.part = Part::Laser;
             app.laser.page = p;
         }

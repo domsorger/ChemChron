@@ -76,7 +76,7 @@ impl TraceApp {
         egui::CentralPanel::default().frame(t.card().inner_margin(egui::Margin::same(6))).show(ui, |ui| {
             let rows = self.red.qa.rows.clone();
             if rows.is_empty() {
-                ui.label(RichText::new("No reference material has accepted values to compare with. Assign one to a group on the Signal page.").color(t.dim));
+                crate::theme::info(ui, &t, "No reference material has accepted values to compare with. Assign one to a group on the Signal page.");
                 return;
             }
             TableBuilder::new(ui)
@@ -145,7 +145,7 @@ impl TraceApp {
             form_row(ui, &t, "Outlier flag", |ui| {
                 changed |= ui.add(egui::DragValue::new(&mut q.flag_outlier_pct).speed(0.5).range(0.0..=100.0).suffix(" %")).changed();
             });
-            ui.label(RichText::new("Trace elements use at least 5 % and 10 %: reference values for elements are less exact than isotope ratios.").color(t.dim).size(11.5));
+            crate::theme::info(ui, &t, "Trace elements use at least 5 % and 10 %: reference values for elements are less exact than isotope ratios.");
         });
         self.changed |= changed;
         let _ = GroupKind::Sample;

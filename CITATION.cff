@@ -11,8 +11,9 @@ authors:
   - family-names: "Sorger"
     given-names: "Dominik"
     affiliation: "Department of Earth Sciences, University of Graz, Austria"
-version: "1.2.0"
+version: "1.2.1"
 doi: 10.5281/zenodo.24317050
+date-released: "2026-11-30"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/domsorger/ChemChron"
 keywords: [geochronology, monazite, xenotime, zircon, EPMA, chemical dating, CHIME, LA-ICP-MS, U–Th–Pb]

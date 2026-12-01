@@ -51,6 +51,8 @@ pub fn to_value(app: &ChemApp) -> Value {
         "compare": {"type": c.cmp_type, "bandwidth": c.kde_bw},
         "age_distribution": {"groups": picks_to(&c.dist_sel), "kind": c.dist_kind, "type": c.dist_type, "pool": c.dist_pool, "bandwidth": c.dist_bw},
         "long_term": {"upb": c.lt_upb, "type": c.lt_type, "mineral": c.lt_mineral},
+        "profiles": {"manual": serde_json::to_value(&c.prof_manual).unwrap_or(Value::Null), "colours": serde_json::to_value(&c.prof_colours).unwrap_or(Value::Null),
+                     "left": c.prof_left, "right": c.prof_right, "all_points": c.prof_all_points},
     })
 }
 
@@ -113,6 +115,20 @@ pub fn apply(app: &mut ChemApp, v: &Value) {
     if let Some(x) = m.get("values").and_then(|x| serde_json::from_value(x.clone()).ok()) {
         c.ree_src = x;
     }
+    let m = o("profiles");
+    if let Some(x) = m.get("manual").and_then(|x| serde_json::from_value(x.clone()).ok()) {
+        c.prof_manual = x;
+    }
+    if let Some(x) = m.get("colours").and_then(|x| serde_json::from_value(x.clone()).ok()) {
+        c.prof_colours = x;
+    }
+    if let Some(x) = m.get("left").and_then(|x| serde_json::from_value(x.clone()).ok()) {
+        c.prof_left = x;
+    }
+    if let Some(x) = m.get("right").and_then(|x| serde_json::from_value(x.clone()).ok()) {
+        c.prof_right = x;
+    }
+    b(&m, "all_points", &mut c.prof_all_points);
     let m = o("composition");
     gs(&m, "groups", &mut c.comp_sel);
     if let Some(k) = m.get("kind").and_then(|x| x.as_u64()) {

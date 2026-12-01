@@ -31,7 +31,7 @@ impl Page {
             Page::General => "General",
             Page::References => "Reference materials",
             Page::Decay => "Decay constants",
-            Page::Epma => "EPMA",
+            Page::Epma => "Display settings",
             Page::Uncertainty => "Uncertainty models",
             Page::Upb => "U–Pb & Combine",
             Page::Laser => "Laser",
@@ -44,7 +44,7 @@ impl Page {
             "general" | "settings" | "workdir" | "directory" => Page::General,
             "references" | "reference" | "refs" => Page::References,
             "decay" => Page::Decay,
-            "epma" => Page::Epma,
+            "epma" | "display" => Page::Epma,
             "uncertainty" => Page::Uncertainty,
             "upb" | "combine" => Page::Upb,
             "laser" => Page::Laser,
@@ -77,7 +77,7 @@ fn nav_ui(app: &mut ChemApp, ui: &mut Ui) {
     let pages: Vec<(Page, &str, Option<egui::Color32>, bool)> = Page::ALL.iter().map(|p| (*p, p.title(), None, true)).collect();
     nav(ui, &t, &mut app.global.page, &pages);
     ui.add_space(12.0);
-    ui.label(RichText::new("Lab settings for every part and every project, kept in the working directory. Choices for one laser session's data (primary reference, baseline, down-hole model, common Pb) stay in the Laser steps.").color(t.dim).size(11.5));
+    chemchron_laser::theme::info(ui, &t, "Lab settings for every part and every project, kept in the working directory. Choices for one laser session's data (primary reference, baseline, down-hole model, common Pb) stay in the Laser steps.");
 }
 
 fn page_general(app: &mut ChemApp, ui: &mut Ui) {
@@ -140,12 +140,12 @@ fn page_laser(app: &mut ChemApp, ui: &mut Ui) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("Laser");
         section(ui, &t, "Lab-wide laser settings", |ui| {
-            ui.label(RichText::new("The laser part uses the lab's reference materials (Settings > Reference materials) and decay constants (Settings > Decay constants). Its uncertainty model for U–Pb is under Settings > Uncertainty models.").color(t.dim).size(12.0));
+            chemchron_laser::theme::info(ui, &t, "The laser part uses the lab's reference materials (Settings > Reference materials) and decay constants (Settings > Decay constants). Its uncertainty model for U–Pb is under Settings > Uncertainty models.");
             ui.add_space(4.0);
             app.laser.lab_settings_ui(ui);
         });
         section(ui, &t, "Per session (in the Laser steps)", |ui| {
-            ui.label(RichText::new("Reduction scheme, primary reference material, baseline, down-hole model, common-Pb correction and the trace-element internal standard belong to each session's data and are chosen on LA-ICP-MS > Corrections. They are saved with the laser session.").color(t.dim).size(12.0));
+            chemchron_laser::theme::info(ui, &t, "Reduction scheme, primary reference material, baseline, down-hole model, common-Pb correction and the trace-element internal standard belong to each session's data and are chosen on LA-ICP-MS > Corrections. They are saved with the laser session.");
             if ui.button("Go to LA-ICP-MS > Corrections").clicked() {
                 app.part = crate::app::Part::Laser;
                 app.laser.page = chemchron_laser::app::Page::Corrections;

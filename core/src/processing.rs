@@ -107,7 +107,7 @@ pub fn process_row(row: &Row, ctx: &Context) -> Result<Row, String> {
     }
     let manual = text(row, "Mineral").trim().to_string();
     let mineral: String =
-        if MINERAL_NAMES.contains(&manual.as_str()) { manual } else { identify_mineral(&w, &ctx.thresholds).to_string() };
+        if known_mineral(&manual) { manual } else { identify_mineral(&w, &ctx.thresholds).to_string() };
 
     let age_r = if age.is_nan() { None } else { Some(age) };
     let a2s_r = if a2s.is_nan() { None } else { Some(a2s) };
@@ -166,7 +166,7 @@ pub fn process_row(row: &Row, ctx: &Context) -> Result<Row, String> {
     set(&mut out, "Pb_difference", jround(pb_diff, dp.pb_calc));
     // mineral-dependent fields (CSUTPS, ternary, exchange vector, sites, formula, apfu)
     let mut mf = Row::new();
-    write_mineral_fields(&mut mf, &w, &ctx.active, &mineral, dp);
+    write_mineral_fields(&mut mf, &w, &ctx.active, &mineral, dp, ctx.thresholds.garnet_fe3);
     for k in ["CSUTPS", "X_huttonite", "X_cheralite", "X_monazite", "X_LREE", "X_HREE", "ThUSi_af", "REEYP_af", "A_site_sum", "B_site_sum", "Mineral_Formula", "Mineral"] {
         if let Some(v) = mf.remove(k) {
             out.insert(k.to_string(), v);
@@ -175,6 +175,12 @@ pub fn process_row(row: &Row, ctx: &Context) -> Result<Row, String> {
     set(&mut out, "SampleGroup", jstr(text(row, "SampleGroup").trim()));
     set(&mut out, "EPMA_Session", jstr(text(row, "EPMA_Session").trim()));
     set(&mut out, "Below_DL", jstr(text(row, "Below_DL").trim()));
+    // stage position, microprobe total and "no Th, U, Pb measured" go through as they are
+    for k in PASS_THROUGH {
+        if let Some(v) = row.get(k).filter(|v| !v.is_null() && **v != blank()) {
+            out.insert(k.to_string(), v.clone());
+        }
+    }
     for (k, v) in ref_fields {
         set(&mut out, k, v);
     }
@@ -187,9 +193,15 @@ pub fn process_row(row: &Row, ctx: &Context) -> Result<Row, String> {
     for (k, v) in crate::upb::compute_upb_fields(&out, c, dp.age) {
         out.insert(k, v);
     }
+    let composition_only = truthy(row, "Composition_only");
     let mut parents: Vec<String> = PARENT_OXIDES.iter().map(|s| s.to_string()).collect();
     parents.extend(ctx.active.iter().cloned());
     for ox in &parents {
+        // Th, U, Pb not measured (garnet, glass): empty, not zero
+        if composition_only && PARENT_OXIDES.contains(&ox.as_str()) {
+            out.insert(format!("{ox}_wt%"), Value::Null);
+            continue;
+        }
         set(&mut out, &format!("{ox}_wt%"), jnum(w.get(ox).copied().unwrap_or(0.0)));
         for extra in [format!("{ox}_2s_wt%"), format!("{ox}_DL_wt%")] {
             if let Some(v) = row.get(&extra) {
@@ -205,12 +217,31 @@ pub fn process_row(row: &Row, ctx: &Context) -> Result<Row, String> {
     for (k, v) in mf {
         out.insert(k, v);
     }
+    // garnet: a point on a crack or another mineral shows in the cation sum and the total
+    if mineral == "Garnet" {
+        let mut why = Vec::new();
+        if let Some(c) = num(&out, "Grt_cations_12O").filter(|c| !(7.9..=8.15).contains(c)) {
+            why.push(format!("cation sum {c:.2} on 12 O"));
+        }
+        if let Some(t) = num(&out, "EPMA_Total").filter(|t| !(97.0..=102.0).contains(t)) {
+            why.push(format!("total {t:.1} %"));
+        }
+        set(&mut out, "Composition_check", jstr(if why.is_empty() { "ok".to_string() } else { why.join(", ") }));
+    }
     Ok(out)
 }
+
+/// Input fields kept unchanged in the processed row.
+pub const PASS_THROUGH: [&str; 5] = ["Stage_X", "Stage_Y", "Stage_Z", "EPMA_Total", "Composition_only"];
 
 /// Raw-input-shaped row from a processed one, for reprocessing.
 pub fn row_from_result(r: &Row, _active: &[String]) -> Row {
     let mut row = Row::new();
+    for k in PASS_THROUGH {
+        if let Some(v) = r.get(k) {
+            row.insert(k.to_string(), v.clone());
+        }
+    }
     for k in ["Label", "Row_ID", "SampleGroup", "EPMA_Session", "Flag", "Comment", "Reference", "Mineral", "Below_DL"] {
         set(&mut row, k, r.get(k).cloned().unwrap_or_else(blank));
     }

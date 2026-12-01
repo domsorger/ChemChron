@@ -85,6 +85,41 @@ pub fn mineral_columns(active: &[String], trace: &[String], references: bool) ->
         }
     }
     v.extend(s(&["A_site_sum", "B_site_sum", "CSUTPS", "ThUSi_af", "REEYP_af", "X_monazite", "X_huttonite", "X_cheralite", "X_LREE", "X_HREE", "Mineral_Formula"]));
+    if has_majors(active) {
+        v.extend(composition_columns());
+    }
+    v
+}
+
+/// Do the analyses include the major elements of silicates (garnet, melt)?
+pub fn has_majors(active: &[String]) -> bool {
+    active.iter().any(|o| crate::constants::MAJOR_OXIDES.contains(&o.as_str()))
+}
+
+/// Leaves out the garnet columns when no row is garnet and the melt columns
+/// (A/CNK, norm, anhydrous oxides …) when no row is melt.
+pub fn keep_for_minerals<'a>(cols: Vec<String>, rows: impl Iterator<Item = &'a crate::row::Row>) -> Vec<String> {
+    let (mut garnet, mut melt) = (false, false);
+    for r in rows {
+        match crate::row::text(r, "Mineral").as_str() {
+            "Garnet" => garnet = true,
+            "Melt" => melt = true,
+            _ => {}
+        }
+    }
+    let garnet_col = |c: &str| crate::formula::GARNET_FIELDS.contains(&c);
+    let melt_col = |c: &str| crate::formula::MELT_FIELDS.contains(&c);
+    let position = |c: &str| matches!(c, "Stage_X" | "Stage_Y" | "EPMA_Total" | "Composition_check");
+    cols.into_iter()
+        .filter(|c| (garnet || !garnet_col(c)) && (melt || !melt_col(c)) && (garnet || melt || !position(c)))
+        .collect()
+}
+
+/// Columns of garnet and melt analyses (shown only when such data are there).
+pub fn composition_columns() -> Vec<String> {
+    let mut v = s(&["Composition_check", "EPMA_Total", "Stage_X", "Stage_Y"]);
+    v.extend(crate::formula::GARNET_FIELDS.iter().map(|x| x.to_string()));
+    v.extend(crate::formula::MELT_FIELDS.iter().map(|x| x.to_string()));
     v
 }
 
@@ -108,12 +143,45 @@ pub fn display_name(col: &str) -> String {
         "EPMA_Session" => "EPMA session",
         "UPb_Session" => "U–Pb session",
         "N_logged" => "N (logged)",
+        "X_alm" => "X (Alm)",
+        "X_prp" => "X (Prp)",
+        "X_grs" => "X (Grs)",
+        "X_sps" => "X (Sps)",
+        "XMg_grt" => "XMg (Grt)",
+        "Grt_cations_12O" => "Cations (12 O)",
+        "Fe3_apfu" => "Fe3+ (apfu, charge balance)",
+        "Fe2_apfu" => "Fe2+ (apfu, charge balance)",
+        "X_alm_Fe3" => "X (Alm), with Fe3+",
+        "X_prp_Fe3" => "X (Prp), with Fe3+",
+        "X_grs_Fe3" => "X (Grs), with Fe3+",
+        "X_sps_Fe3" => "X (Sps), with Fe3+",
+        "X_adr" => "X (Adr)",
+        "X_uv" => "X (Uv)",
+        "XMg_grt_Fe3" => "XMg (Grt), with Fe3+",
+        "Grt_formula_Fe3" => "Formula with Fe3+",
+        "H2O_by_diff" => "H2O by difference (wt%)",
+        "ASI" => "A/CNK (molar)",
+        "A_NK" => "A/NK (molar)",
+        "Mg_number" => "Mg#",
+        "Na2O_K2O" => "Na2O + K2O (wt%)",
+        "K2O_Na2O" => "K2O/Na2O",
+        "Norm_Qz" => "Norm quartz (wt%)",
+        "Norm_Or" => "Norm orthoclase (wt%)",
+        "Norm_Ab" => "Norm albite (wt%)",
+        "Norm_An" => "Norm anorthite (wt%)",
+        "Norm_C" => "Norm corundum (wt%)",
+        "Norm_Hy" => "Norm hypersthene (wt%)",
+        "Norm_Il" => "Norm ilmenite (wt%)",
+        "Stage_X" => "Stage X (mm)",
+        "Stage_Y" => "Stage Y (mm)",
+        "EPMA_Total" => "EPMA total (wt%)",
+        "Composition_check" => "Composition check",
         "LongTerm_Mean_Age_Ma" => "Long-term Mean Age (Ma)",
         "LongTerm_2s_Ma" => "Long-term 2SD (Ma)",
         "LongTerm_RelDev_pct" => "Long-term RelDev (%)",
         "LongTerm_Diff_Ma" => "Diff (Ma)",
         "Below_DL" => "Below d.l.",
-        "TE_Below_DL" => "Below d.l. (ppm data)",
+        "TE_Below_DL" => "Below d.l. (µg/g data)",
         "UPb_t68_Ma" => "²⁰⁶Pb/²³⁸U age (Ma)",
         "UPb_t68_2s_Ma" => "²⁰⁶Pb/²³⁸U age 2σ analytical (Ma)",
         "UPb_t75_Ma" => "²⁰⁷Pb/²³⁵U age (Ma)",
@@ -191,7 +259,7 @@ pub fn display_name(col: &str) -> String {
             "LOD_ppm" => " d.l.",
             _ => "",
         };
-        return format!("{el}{k} (ppm)");
+        return format!("{el}{k} (µg/g)");
     }
     if let Some(b) = col.strip_suffix("_Ma_total") {
         return format!("{} total (Ma)", sig(b));
@@ -242,7 +310,7 @@ pub fn mineral_block(col: &str) -> &'static str {
     } else if col == "Below_DL" || col == "TE_Below_DL" {
         "b.d.l."
     } else if col.ends_with("_ppm") {
-        "Trace elements (ppm)"
+        "Trace elements (µg/g)"
     } else if col.ends_with("_wt%") {
         "Raw data (wt%)"
     } else if col == "CSUTPS" || col == "ThUSi_af" || col == "REEYP_af" || col.starts_with("X_") {
@@ -267,6 +335,13 @@ pub fn decimals_for(col: &str, dp: &DecimalPlaces) -> Option<usize> {
     }
     if col.ends_with("_wt%") {
         return Some(dp.wt_pct);
+    }
+    // laser contents (µg/g) with their 2s and detection limits, and U–Pb ratios
+    if col.ends_with("_ppm") {
+        return Some(dp.conc);
+    }
+    if col.starts_with("UPb_r") && !col.contains("rho") {
+        return Some(dp.ratio);
     }
     if col.ends_with("_af") {
         return Some(dp.apfu);
@@ -297,6 +372,17 @@ pub fn plottable_fields(active: &[String]) -> Vec<(String, String, String)> {
     }
     for f in ["Age_Ma", "Age_2s_Ma", "CSUTPS", "A_site_sum", "B_site_sum", "X_huttonite", "X_cheralite", "X_monazite", "X_LREE", "X_HREE", "ThUSi_af", "REEYP_af"] {
         out.push(("Derived".into(), f.into(), display_name(f)));
+    }
+    if has_majors(active) {
+        for f in crate::formula::GARNET_FIELDS {
+            out.push(("Garnet".into(), f.to_string(), display_name(f)));
+        }
+        for f in crate::formula::MELT_FIELDS {
+            out.push(("Melt".into(), f.to_string(), display_name(f)));
+        }
+        for f in ["Stage_X", "Stage_Y", "EPMA_Total"] {
+            out.push(("Position".into(), f.into(), display_name(f)));
+        }
     }
     out
 }

@@ -142,6 +142,11 @@ impl Figure {
     }
 }
 
+/// A range with a margin (for axes made outside `fit`).
+pub fn pad_range(lo: f64, hi: f64, margin: f64) -> (f64, f64) {
+    plot::pad(lo, hi, margin)
+}
+
 /// What happened on screen this frame.
 #[derive(Default)]
 pub struct Interaction {
@@ -157,6 +162,16 @@ fn dashed_line(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke) {
     for w in pts.windows(2) {
         painter.extend(Shape::dashed_line(&[w[0], w[1]], stroke, 6.0, 4.0));
     }
+}
+
+/// The figure as zoomed on screen (mouse wheel, dragging): the saved and
+/// exported figure keeps that view.
+pub fn with_view(mut fig: Figure, view: &View) -> Figure {
+    if let Some((x, y)) = view.window {
+        fig.x = x;
+        fig.y = y;
+    }
+    fig
 }
 
 pub fn show(ui: &mut Ui, t: &Theme, fig: &Figure, view: &mut View, height: f32) -> Interaction {
@@ -176,7 +191,18 @@ pub fn show(ui: &mut Ui, t: &Theme, fig: &Figure, view: &mut View, height: f32) 
     let used = ui.cursor().top() - top;
     let size = Vec2::new(ui.available_width(), (height - used).min(ui.available_height() - 2.0).max(160.0));
     let (response, painter, rect) = plot::allocate(ui, size);
-    let (x, y) = view.resolve((fig.x, fig.y));
+    let (mut x, mut y) = view.resolve((fig.x, fig.y));
+    if fig.bare {
+        // ternaries: one scale on both axes, so the triangle stays equilateral in any window
+        let (w, h) = (rect.width() as f64, rect.height() as f64);
+        let (sx, sy) = (x.1 - x.0, y.1 - y.0);
+        if w > 0.0 && h > 0.0 && sx > 0.0 && sy > 0.0 {
+            let per_px = (sx / w).max(sy / h);
+            let (cx, cy) = (0.5 * (x.0 + x.1), 0.5 * (y.0 + y.1));
+            x = (cx - 0.5 * per_px * w, cx + 0.5 * per_px * w);
+            y = (cy - 0.5 * per_px * h, cy + 0.5 * per_px * h);
+        }
+    }
     let f = Frame2 { rect, x, y, log_y: fig.log_y };
     if !fig.bare {
         if fig.x_categories.is_empty() {
@@ -301,9 +327,9 @@ pub fn show(ui: &mut Ui, t: &Theme, fig: &Figure, view: &mut View, height: f32) 
         if response.clicked() {
             out.clicked = id;
         }
-    } else if !fig.bare {
-        view.interact(ui, &response, &f);
     }
+    // mouse wheel zooms and dragging moves every plot, ternaries included, also over a point
+    view.interact(ui, &response, &f);
     if response.double_clicked() {
         view.window = None;
     }

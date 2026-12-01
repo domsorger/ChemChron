@@ -13,6 +13,18 @@ use chemchron_laser_core::drs::SeriesKey;
 use chemchron_laser_core::model::*;
 use chemchron_laser_core::project;
 
+/// A list of channels short enough for one line: "all elements" when all are
+/// in it, else at most five names and how many more.
+pub fn short_channels(channels: &[String], total: usize) -> String {
+    if total > 1 && channels.len() >= total {
+        return format!("all elements ({total})");
+    }
+    if channels.len() <= 6 {
+        return channels.join(", ");
+    }
+    format!("{} … and {} more", channels[..5].join(", "), channels.len() - 5)
+}
+
 /// Minerals a laser group can be (sent with the results to ChemChron).
 pub const MINERALS: [&str; 10] = ["Monazite", "Xenotime", "Zircon", "Apatite", "Titanite", "Rutile", "Allanite", "Thorite", "Uraninite", "Thorianite"];
 
@@ -59,6 +71,8 @@ pub struct SignalState {
     pub cut_mode: bool,
     /// Channels a new cut-out applies to.
     pub cut_channels: BTreeSet<String>,
+    /// Dragging on the plot draws a host interval of the selected inclusion.
+    pub host_mode: bool,
     /// Live concordia window: false = around the analysis, true = its whole group.
     pub live_group_view: bool,
     mark_anchor: Option<u64>,
@@ -87,6 +101,7 @@ impl Default for SignalState {
             live_concordia: true,
             cut_mode: false,
             cut_channels: BTreeSet::new(),
+            host_mode: false,
             live_group_view: false,
             mark_anchor: None,
             move_target: None,
@@ -408,7 +423,7 @@ impl TraceApp {
                                 self.pick_row(ui, SeriesKey::Age(*k), &format!("{} age", k.key()), None);
                             }
                         });
-                        egui::CollapsingHeader::new(RichText::new("Contents (ppm)").strong()).id_salt("out_contents").default_open(true).show(ui, |ui| {
+                        egui::CollapsingHeader::new(RichText::new("Contents (µg/g)").strong()).id_salt("out_contents").default_open(true).show(ui, |ui| {
                             if te_channels.is_empty() {
                                 ui.label(RichText::new("Contents appear with the trace-element scheme and a calibration reference.").color(t.dim).size(11.5));
                             }
@@ -991,6 +1006,21 @@ impl TraceApp {
                 }
             }
         }
+        // the host's part of the mixed signal of a selected inclusion: dashed, per shown channel
+        if index == 0 {
+            if let Some(sel) = self.selected.and_then(|id| self.session.selections.iter().find(|s| s.id == id)) {
+                if let Some(Ok(inc)) = self.red.result_for(sel.id).and_then(|r| r.inclusion.as_ref()) {
+                    let mid = 0.5 * (sel.start + sel.end);
+                    for (k, color, _) in traces {
+                        let SeriesKey::Raw(c) = k else { continue };
+                        let Some(v) = inc.values.iter().find(|v| v.channel == *c) else { continue };
+                        let bg = self.red.baseline.get(*c).and_then(|b| b.as_ref()).map_or(0.0, |b| b.eval(mid));
+                        let y = (bg + v.host_part_cps).max(if f.log_y { 1.0 } else { f64::MIN });
+                        clip.extend(Shape::dashed_line(&[f.pos(sel.start, y), f.pos(sel.end, y)], Stroke::new(1.6, *color), 7.0, 4.0));
+                    }
+                }
+            }
+        }
         if index == 0 {
             if traces.is_empty() {
                 painter.text(rect.center(), Align2::CENTER_CENTER, "Tick a channel on the left to see it here", FontId::proportional(13.0), t.dim);
@@ -1025,8 +1055,19 @@ impl TraceApp {
         }
     }
 
+    /// The shortest selection covering a time (a click picks the inclusion, not its spot).
+    fn innermost_at(&self, x: f64) -> Option<&Selection> {
+        self.session.selections.iter().filter(|s| x >= s.start && x <= s.end).min_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start)))
+    }
+
+    /// The selection at a time: the selected one if it covers it, else the
+    /// innermost (shortest), so an inclusion inside its spot can be picked.
     fn selection_at(&self, x: f64) -> Option<&Selection> {
-        self.session.selections.iter().find(|s| x >= s.start && x <= s.end)
+        let covers = |s: &&Selection| x >= s.start && x <= s.end;
+        if let Some(s) = self.selected.and_then(|id| self.session.selections.iter().find(|s| s.id == id)).filter(covers) {
+            return Some(s);
+        }
+        self.session.selections.iter().filter(covers).min_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start)))
     }
 
     fn paint_selections(&self, clip: &egui::Painter, t: &theme::Theme, f: &Frame2, labels: bool) {
@@ -1056,9 +1097,25 @@ impl TraceApp {
             if s.excluded {
                 clip.line_segment([band.left_top(), band.right_bottom()], Stroke::new(1.0, t.alarm.linear_multiply(0.5)));
             }
+            // inclusions split off from this spot: left out of it for every element, drawn as cut-outs
+            let split: Vec<Cutout> = self
+                .session
+                .selections
+                .iter()
+                .filter(|x| x.inclusion.as_ref().is_some_and(|i| i.host_selection == Some(s.id)) && !x.excluded)
+                .map(|x| Cutout { start: x.start.max(s.start), end: x.end.min(s.end), channels: vec![format!("inclusion {}", x.label)] })
+                .collect();
+            if !selected {
+                // a thin mark, so a spot with split-off inclusions is recognisable
+                for c in &split {
+                    let r = Rect::from_min_max(Pos2::new(f.px(c.start), rect.bottom() - 6.0), Pos2::new(f.px(c.end), rect.bottom()));
+                    clip.rect_filled(r, 0, t.alarm.linear_multiply(0.6));
+                }
+            }
             if selected {
-                // cut-outs drawn by hand: red bands with their elements
-                for c in &s.cutouts {
+                // cut-outs drawn by hand (red bands with their elements) and split-off inclusions
+                let n_channels = self.session.inputs.channels.len();
+                for c in s.cutouts.iter().chain(split.iter()) {
                     let r = Rect::from_min_max(Pos2::new(f.px(c.start), rect.top()), Pos2::new(f.px(c.end), rect.bottom()));
                     // hatched, so it stands apart from the analysis band whatever the group colour
                     let ink = if t.dark { egui::Color32::from_white_alpha(150) } else { egui::Color32::from_black_alpha(140) };
@@ -1072,11 +1129,28 @@ impl TraceApp {
                     clip.extend(Shape::dashed_line(&[r.left_top(), r.left_bottom()], Stroke::new(1.5, ink), 5.0, 3.0));
                     clip.extend(Shape::dashed_line(&[r.right_top(), r.right_bottom()], Stroke::new(1.5, ink), 5.0, 3.0));
                     if labels {
-                        let txt = format!("cut: {}", c.channels.join(" "));
+                        let txt = if c.channels.len() == 1 && c.channels[0].starts_with("inclusion ") {
+                            format!("cut (all elements): {}", &c.channels[0])
+                        } else {
+                            format!("cut: {}", short_channels(&c.channels, n_channels))
+                        };
                         let g = clip.layout_no_wrap(txt, FontId::proportional(11.0), ink);
                         let at = Pos2::new(r.left() + 3.0, rect.top() + 34.0);
                         clip.rect_filled(Rect::from_min_size(at, g.size()).expand(2.0), 2, if t.dark { egui::Color32::from_black_alpha(200) } else { egui::Color32::from_white_alpha(220) });
                         clip.galley(at, g, ink);
+                    }
+                }
+                // host intervals of an inclusion: green bands
+                if let Some(inc) = &s.inclusion {
+                    let green = egui::Color32::from_rgb(60, 160, 90);
+                    for (a, b) in &inc.host {
+                        let r = Rect::from_min_max(Pos2::new(f.px(*a), rect.top()), Pos2::new(f.px(*b), rect.bottom()));
+                        clip.rect_filled(r, 0, green.linear_multiply(0.16));
+                        clip.extend(Shape::dashed_line(&[r.left_top(), r.left_bottom()], Stroke::new(1.3, green), 5.0, 3.0));
+                        clip.extend(Shape::dashed_line(&[r.right_top(), r.right_bottom()], Stroke::new(1.3, green), 5.0, 3.0));
+                        if labels {
+                            clip.text(Pos2::new(r.left() + 3.0, rect.top() + 34.0), Align2::LEFT_TOP, "host", FontId::proportional(11.0), green);
+                        }
                     }
                 }
                 // sweeps the automatic removal left out: ticks at the bottom
@@ -1150,7 +1224,10 @@ impl TraceApp {
         let hover_x = response.hover_pos().map(|p| p.x);
         // What is under the pointer?
         let hit = |this: &TraceApp, px: f32| -> Option<DragKind> {
-            for s in this.session.selections.iter().rev() {
+            // the selected selection's edges first (an inclusion inside its spot)
+            let selected = this.selected;
+            let order = this.session.selections.iter().filter(|s| Some(s.id) == selected).chain(this.session.selections.iter().rev().filter(|s| Some(s.id) != selected));
+            for s in order {
                 let (a, b) = (f.px(s.start), f.px(s.end));
                 if (px - a).abs() <= EDGE && b - a > EDGE {
                     return Some(DragKind::Start(s.id));
@@ -1170,8 +1247,9 @@ impl TraceApp {
             if let Some(p) = response.interact_pointer_pos() {
                 let press = p - response.drag_delta();
                 let x = f.x_at(press.x);
-                let kind = if self.signal.cut_mode { None } else { hit(self, press.x) }.or_else(|| {
-                    if self.signal.cut_mode {
+                let drawing = self.signal.cut_mode || self.signal.host_mode;
+                let kind = if drawing { None } else { hit(self, press.x) }.or_else(|| {
+                    if drawing {
                         return None;
                     }
                     if ui.input(|i| i.modifiers.alt) {
@@ -1226,7 +1304,9 @@ impl TraceApp {
                 match kind {
                     DragKind::New { anchor } => {
                         let (a, b) = (anchor.min(x), anchor.max(x));
-                        if self.signal.cut_mode {
+                        if self.signal.host_mode {
+                            self.add_host_interval(a, b);
+                        } else if self.signal.cut_mode {
                             self.add_cutout(a, b);
                         } else if b - a >= min_len {
                             self.add_selection(a, b);
@@ -1243,7 +1323,7 @@ impl TraceApp {
         }
         if response.clicked() {
             if let Some(p) = response.interact_pointer_pos() {
-                self.selected = self.selection_at(f.x_at(p.x)).map(|s| s.id);
+                self.selected = self.innermost_at(f.x_at(p.x)).map(|s| s.id);
                 // the list on the right shows the clicked selection's group (baselines too)
                 // and scrolls to it
                 if let Some(g) = self.selected.and_then(|id| self.session.selections.iter().find(|s| s.id == id)).map(|s| s.group) {
@@ -1281,10 +1361,17 @@ impl TraceApp {
     pub fn split_off(&mut self, id: u64, cut: usize) {
         let Some(host) = self.session.selections.iter().find(|s| s.id == id).cloned() else { return };
         let Some(c) = host.cutouts.get(cut).cloned() else { return };
-        let label = format!("{}_incl", host.label);
-        if self.session.selections.iter().any(|s| s.label == label && (s.start - c.start).abs() < 1e-6 && (s.end - c.end).abs() < 1e-6) {
-            self.say(format!("{label} is already there."), true);
+        if let Some(x) = self.session.selections.iter().find(|s| s.label.starts_with(&format!("{}_incl", host.label)) && (s.start - c.start.max(host.start)).abs() < 1e-6 && (s.end - c.end.min(host.end)).abs() < 1e-6) {
+            self.say(format!("{} is already there.", x.label), true);
             return;
+        }
+        // several inclusions of one spot: _incl, _incl2, _incl3 …
+        let base = format!("{}_incl", host.label);
+        let mut label = base.clone();
+        let mut k = 1;
+        while self.session.selections.iter().any(|s| s.label == label) {
+            k += 1;
+            label = format!("{base}{k}");
         }
         let group_name = self.session.group(host.group).map(|g| g.name.clone()).unwrap_or_default();
         let incl_group = self.session.ensure_group(&format!("{group_name} inclusions"), GroupKind::Sample);
@@ -1295,7 +1382,7 @@ impl TraceApp {
                 g.is_ppm = is_ppm;
             }
             if g.mineral.is_none() {
-                g.mineral = mineral;
+                g.mineral = mineral.clone();
             }
         }
         let mut incl = host.clone();
@@ -1306,10 +1393,23 @@ impl TraceApp {
         incl.end = c.end.min(host.end);
         incl.cutouts.clear();
         incl.source = SelectionSource::Manual;
+        // the host subtraction, preset for the spot's mineral
+        let host_mineral = mineral.clone().unwrap_or_default();
+        let mut setup = chemchron_laser_core::drs::inclusion::preset(&self.session, &host_mineral, InclusionKind::Mineral).unwrap_or_default();
+        setup.host_mineral = host_mineral;
+        setup.host_selection = Some(host.id);
+        setup.host = super::inclusion::host_window(&host, incl.start, incl.end);
+        incl.inclusion = Some(setup);
         self.session.selections.push(incl);
+        // the spot's cut-out is no longer needed: the inclusion analysis is left out of it for every element
+        if let Some(h) = self.session.selections.iter_mut().find(|s| s.id == host.id) {
+            if cut < h.cutouts.len() {
+                h.cutouts.remove(cut);
+            }
+        }
         self.session.sort_selections();
         self.changed = true;
-        self.say(format!("{label} is now an analysis of its own (group {group_name} inclusions, all elements); {} stays one analysis with its cut-out. Set the inclusion's internal-standard content and mineral if it is a different mineral.", host.label), false);
+        self.say(format!("{label} is now an inclusion analysis of its own (group {group_name} inclusions): the host is subtracted; set its kind, host interval and contents in the Inclusion panel. {} stays one analysis with its cut-out.", host.label), false);
     }
 
     /// Copies a cut-out to every marked analysis, at the same time after its start.
@@ -1379,6 +1479,7 @@ impl TraceApp {
             x: None,
             y: None,
             spot_size: None,
+            inclusion: None,
         });
         self.session.sort_selections();
         self.selected = Some(id);
@@ -1397,6 +1498,21 @@ impl TraceApp {
             self.selected = None;
             return;
         };
+        // an inclusion: its result and host subtraction first, the selection's details below
+        let is_incl = self.session.selections[index].inclusion.is_some();
+        if is_incl {
+            let names: Vec<String> = self.session.inputs.channels.iter().map(|c| c.name.clone()).collect();
+            if let Some(inc) = self.red.result_for(id).and_then(|r| r.inclusion.clone()) {
+                section(ui, &t, "Inclusion result", |ui| {
+                    super::inclusion::inclusion_result(ui, &t, &inc, &names);
+                    ui.add_space(4.0);
+                    crate::theme::info(ui, &t, "These are the inclusion's own contents (host taken off); they also go to the export sheet Inclusions and to Combined results. The laser pages Results, Elements and Spot map show this selection without host subtraction, i.e. host and inclusion together.");
+                });
+            }
+            self.changed |= self.inclusion_panel(ui, index);
+        } else {
+            self.signal.host_mode = false;
+        }
         let groups: Vec<(u64, String)> = self.session.groups.iter().map(|g| (g.id, g.name.clone())).collect();
         let (is_f, is_unit) = self.is_unit();
         let te_on = self.session.settings.te.enabled;
@@ -1407,6 +1523,21 @@ impl TraceApp {
         let mut cut_channels = self.signal.cut_channels.clone();
         let mut cut_mode = self.signal.cut_mode;
         let time = &self.session.inputs.time;
+        // inclusions split off from this spot: one line each, not one per element
+        let this = self.session.selections.iter().find(|s| s.id == id).cloned();
+        let incl_ranges = this.as_ref().map(|s| self.session.inclusion_ranges(s)).unwrap_or_default();
+        let incl_lines: Vec<String> = this
+            .as_ref()
+            .map(|s| {
+                self.session
+                    .selections
+                    .iter()
+                    .filter(|x| x.inclusion.as_ref().is_some_and(|i| i.host_selection == Some(s.id)) && !x.excluded)
+                    .map(|x| format!("{} ({:.1}–{:.1} s) is an inclusion analysis: left out of this spot for all elements", x.label, x.start, x.end))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let in_inclusion = |c: &chemchron_laser_core::drs::Cut| !c.auto && c.sweeps.iter().all(|i| time.get(*i).is_some_and(|t| incl_ranges.iter().any(|(a, b)| t >= a && t <= b)));
         // (text, time span of an automatic cut)
         let auto_lines: Vec<(String, Option<(String, f64, f64)>)> = self
             .red
@@ -1414,6 +1545,7 @@ impl TraceApp {
             .map(|r| {
                 r.cuts
                     .iter()
+                    .filter(|c| !in_inclusion(c))
                     .map(|c| {
                         let name = channel_names.get(c.channel).cloned().unwrap_or_default();
                         let span = if c.auto {
@@ -1432,6 +1564,7 @@ impl TraceApp {
         let mut delete = false;
         let mut split: Option<usize> = None;
         let mut copy_cut: Option<usize> = None;
+        let mut make_incl = false;
         let n_marked = self.signal.marked.len();
         section(ui, &t, "Selection", |ui| {
             let s = &mut self.session.selections[index];
@@ -1461,7 +1594,8 @@ impl TraceApp {
                 changed = true;
             }
             let mut has_value = s.is_ppm.is_some();
-            form_row(ui, &t, &format!("Int. std ({is_unit})"), |ui| {
+            // an inclusion has its own internal standard (Inclusion panel); this is the mixture's
+            if s.inclusion.is_none() { form_row(ui, &t, &format!("Int. std ({is_unit})"), |ui| {
                 if ui.checkbox(&mut has_value, "").on_hover_text("Own value for this spot (otherwise the group value)").changed() {
                     s.is_ppm = if has_value { Some(100000.0) } else { None };
                     changed = true;
@@ -1474,17 +1608,19 @@ impl TraceApp {
                         changed = true;
                     }
                 }
-            });
-            if by_hand {
+            }); }
+            // an inclusion analysis is not cut further: its host is subtracted instead
+            if by_hand && s.inclusion.is_none() {
                 ui.add_space(4.0);
                 ui.label(RichText::new("Inclusion correction").strong());
                 if upb_only {
-                    ui.label(RichText::new("A cut-out on Pb206, Pb207, Pb208, U238 or Th232 leaves its sweeps out of the ratios using that channel.").color(t.dim).size(11.0));
+                    crate::theme::info(ui, &t, "A cut-out on Pb206, Pb207, Pb208, U238 or Th232 leaves its sweeps out of the ratios using that channel.");
                 }
                 let mut remove: Option<usize> = None;
                 for (k, c) in s.cutouts.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{:.1}–{:.1} s: {}", c.start, c.end, c.channels.join(", "))).size(12.0).color(t.alarm));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{:.1}–{:.1} s: {}", c.start, c.end, short_channels(&c.channels, channel_names.len()))).size(12.0).color(t.alarm))
+                            .on_hover_text(c.channels.join(", "));
                         if ui.small_button("x").on_hover_text("Remove this cut-out").clicked() {
                             remove = Some(k);
                         }
@@ -1510,8 +1646,8 @@ impl TraceApp {
                     changed = true;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    let shown = if cut_channels.is_empty() { "choose elements".to_string() } else { cut_channels.iter().cloned().collect::<Vec<_>>().join(", ") };
-                    egui::ComboBox::from_id_salt("cut_channels").selected_text(shown).width(150.0).show_ui(ui, |ui| {
+                    let shown = if cut_channels.is_empty() { "choose elements".to_string() } else { short_channels(&cut_channels.iter().cloned().collect::<Vec<_>>(), channel_names.len()) };
+                    egui::ComboBox::from_id_salt("cut_channels").selected_text(shown).width(150.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
                         let offered: Vec<&String> = channel_names.iter().filter(|n| !upb_only || ["Pb", "U", "Th"].iter().any(|e| n.starts_with(e))).collect();
                         let mut all = !offered.is_empty() && offered.iter().all(|n| cut_channels.contains(*n));
                         if ui.checkbox(&mut all, RichText::new("Select all").strong()).changed() {
@@ -1539,7 +1675,10 @@ impl TraceApp {
                     }
                 });
             }
-            if te_on {
+            for line in &incl_lines {
+                ui.label(RichText::new(line).size(11.5).color(t.accent));
+            }
+            if te_on && s.inclusion.is_none() {
                 for (line, span) in &auto_lines {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(line).size(11.5).color(t.warn));
@@ -1566,6 +1705,9 @@ impl TraceApp {
                     self.results.jump_to = Some(id);
                     self.page = crate::app::Page::Results;
                 }
+                if te_on && s.inclusion.is_none() && ui.small_button("Inclusion…").on_hover_text("Make this selection an inclusion analysis: the host ablated with it is subtracted").clicked() {
+                    make_incl = true;
+                }
                 if ui.small_button("Delete").clicked() {
                     delete = true;
                 }
@@ -1573,6 +1715,13 @@ impl TraceApp {
         });
         self.signal.cut_channels = cut_channels;
         self.signal.cut_mode = cut_mode;
+        if cut_mode {
+            self.signal.host_mode = false;
+        }
+        if make_incl {
+            self.make_inclusion(id);
+            return;
+        }
         if let Some(k) = split {
             self.split_off(id, k);
             return;
@@ -1592,7 +1741,12 @@ impl TraceApp {
             if group_is_baseline {
                 return;
             }
-            section(ui, &t, "Result", |ui| {
+            // ages only in a session with U–Pb; otherwise just the checks the analysis did not pass
+            let has_upb = self.red.upb.is_some();
+            if !has_upb && r.flags.is_empty() {
+                return;
+            }
+            section(ui, &t, if has_upb { "Age results" } else { "Checks" }, |ui| {
                 if !r.flags.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         for f in &r.flags {
@@ -1617,7 +1771,7 @@ impl TraceApp {
                         row("Th/U", theme::fmt_sig(u.th_u, 3));
                     });
                     ui.label(RichText::new("Analytical + excess 2s").color(t.dim).size(11.0));
-                } else {
+                } else if has_upb {
                     ui.label(RichText::new("No age for this selection.").color(t.dim));
                 }
             });

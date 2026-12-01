@@ -339,7 +339,11 @@ pub fn auto_cut_ratios(session: &Session, model: &UpbModel, s: &Selection, first
 /// Cut-outs drawn by hand on the U, Th or Pb signals leave their sweeps out of
 /// every ratio that uses that channel (206/238 for Pb206 or U238, and so on).
 pub fn cut_ratios(session: &Session, model: &UpbModel, s: &Selection, times: &[f64], table: &mut SweepTable) {
-    if s.cutouts.is_empty() || !session.settings.te.inclusions.by_hand() {
+    // cut-outs by hand, and the inclusions split off from this spot (all channels)
+    let mut cutouts: Vec<Cutout> = if session.settings.te.inclusions.by_hand() { s.cutouts.clone() } else { Vec::new() };
+    let all: Vec<String> = session.inputs.channels.iter().map(|c| c.name.clone()).collect();
+    cutouts.extend(session.inclusion_ranges(s).into_iter().map(|(start, end)| Cutout { start, end, channels: all.clone() }));
+    if cutouts.is_empty() {
         return;
     }
     let name = |i: usize| session.inputs.channels.get(i).map(|c| c.name.clone()).unwrap_or_default();
@@ -349,7 +353,7 @@ pub fn cut_ratios(session: &Session, model: &UpbModel, s: &Selection, times: &[f
         vec![name(model.i207), name(model.i206)],
         [model.i208, model.i232].iter().flatten().map(|i| name(*i)).collect(),
     ];
-    for cut in &s.cutouts {
+    for cut in &cutouts {
         for (k, chans) in uses.iter().enumerate() {
             if !cut.channels.iter().any(|c| chans.contains(c)) {
                 continue;

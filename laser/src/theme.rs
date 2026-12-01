@@ -188,6 +188,48 @@ pub fn segmented<V: PartialEq + Copy>(ui: &mut Ui, t: &Theme, value: &mut V, opt
     changed
 }
 
+/// An explanation behind a small "?": shown on hover, and kept open in place
+/// by a click (a second click hides it), so the pages stay uncluttered.
+pub fn info(ui: &mut Ui, t: &Theme, text: &str) {
+    let id = ui.make_persistent_id(("info", text));
+    let open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    let button = egui::Button::new(RichText::new("?").color(if open { t.on_accent } else { t.dim }).size(11.5).strong())
+        .fill(if open { t.accent } else { t.raised })
+        .small();
+    let mut r = ui.add(button);
+    if !open {
+        r = r.on_hover_text(text);
+    }
+    if r.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !open));
+    }
+    if open {
+        // a small panel under the "?" that wraps, whatever the layout around it
+        let panel = t.panel;
+        let border = t.border;
+        egui::Area::new(id.with("panel"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(r.rect.left_bottom() + egui::vec2(0.0, 4.0))
+            .constrain(true)
+            .show(ui.ctx(), |ui| {
+                Frame::NONE.fill(panel).stroke(egui::Stroke::new(1.0, border)).corner_radius(6).inner_margin(10).show(ui, |ui| {
+                    ui.set_max_width(440.0);
+                    ui.label(RichText::new(text).color(t.text).size(12.0));
+                    if ui.small_button("Close").clicked() {
+                        ui.data_mut(|d| d.insert_temp(id, false));
+                    }
+                });
+            });
+    }
+}
+
+/// A drop-down menu that stays open while you tick its entries (closes on a
+/// click outside it), for lists of choices.
+pub fn sticky_menu<R>(ui: &mut Ui, label: impl Into<String>, content: impl FnOnce(&mut Ui) -> R) -> egui::Response {
+    use egui::containers::menu::{MenuButton, MenuConfig};
+    MenuButton::new(label.into()).config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)).ui(ui, content).0
+}
+
 /// A small coloured label.
 pub fn tag(ui: &mut Ui, text: &str, color: Color32) {
     Frame::NONE
@@ -232,6 +274,31 @@ pub fn fmt_sig(v: f64, digits: usize) -> String {
 }
 
 /// A value with its uncertainty, both shown to the digits the uncertainty supports.
+/// Fixed decimals for the laser pages (Settings > Display settings), or none:
+/// (ages, ratios, contents); usize::MAX means by the uncertainty.
+pub static FIXED_DECIMALS: [std::sync::atomic::AtomicUsize; 3] =
+    [std::sync::atomic::AtomicUsize::new(usize::MAX), std::sync::atomic::AtomicUsize::new(usize::MAX), std::sync::atomic::AtomicUsize::new(usize::MAX)];
+
+/// Which kind of value, for the fixed decimals.
+#[derive(Clone, Copy)]
+pub enum ValueKind {
+    Age = 0,
+    Ratio = 1,
+    Content = 2,
+}
+
+/// A value ± uncertainty with the decimals set for its kind, else by the uncertainty.
+pub fn fmt_pm_kind(v: f64, u: f64, kind: ValueKind) -> String {
+    let d = FIXED_DECIMALS[kind as usize].load(std::sync::atomic::Ordering::Relaxed);
+    if d == usize::MAX || !v.is_finite() {
+        return fmt_pm(v, u);
+    }
+    if !u.is_finite() || u <= 0.0 {
+        return format!("{v:.d$} ± –");
+    }
+    format!("{v:.d$} ± {u:.d$}")
+}
+
 pub fn fmt_pm(v: f64, u: f64) -> String {
     if !v.is_finite() {
         return "–".to_string();

@@ -38,8 +38,8 @@ fn combined_figures_are_written_in_every_format() {
         .collect();
     let figs = vec![
         ("weighted_mean", plots::weighted_mean(&mut bars, Some((wm.mean, wm.total_2s, wm.mswd, wm.p_value)), &format!("Sample Group: {g}"), "Age (Ma)", true, egui::Color32::RED)),
-        ("ternary", plots::ternary(&samples, ["X_monazite", "X_cheralite", "X_huttonite"], ["Mnz", "Cher", "Ht"], "Mnz-Cher-Ht ternary", &colors, egui::Color32::from_rgb(0x44, 0x44, 0x44)).0),
-        ("binary", plots::binary(&samples, "ThO2_wt%", "UO2_wt%", "ThO2 (wt%)", "UO2 (wt%)", "ThO2 (wt%) vs UO2 (wt%)", &colors, false).0),
+        ("ternary", plots::ternary(&samples, ["X_monazite", "X_cheralite", "X_huttonite"], ["Mnz", "Cher", "Ht"], "Mnz-Cher-Ht ternary", &colors, egui::Color32::from_rgb(0x44, 0x44, 0x44), None).0),
+        ("binary", plots::binary(&samples, "ThO2_wt%", "UO2_wt%", "ThO2 (wt%)", "UO2 (wt%)", "ThO2 (wt%) vs UO2 (wt%)", &colors, false, None).0),
         ("ree", {
             let norm = app.settings.norm.by_name(&app.settings.norm.active).clone();
             plots::ree_diagram(&samples, &norm, false, chemchron_core::ree::Source::ALL[0], true, false, "Sample Groups", &colors, &|r: &Row| text(r, "Flag"))

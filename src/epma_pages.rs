@@ -70,7 +70,7 @@ pub fn usable(rows: &[Row], idx: &[usize]) -> Vec<usize> {
 pub fn page_isochron(app: &mut ChemApp, ui: &mut Ui) {
     let t = app.theme();
     ui.heading("Chemical isochron");
-    ui.label(RichText::new("PbO against ThO₂* or UO₂* (Suzuki & Dunkley 2014), York regression with each analysis's own errors plus the random excess; full-model age uncertainty; systematic term added once. Click a point to leave it out.").color(t.dim).size(12.0));
+    chemchron_laser::theme::info(ui, &t, "PbO against ThO₂* or UO₂* (Suzuki & Dunkley 2014), York regression with each analysis's own errors plus the random excess; full-model age uncertainty; systematic term added once. Click a point to leave it out.");
     let choices = group_choices(&app.data.rows, true);
     let mut reject = app.settings.reject_outliers;
     ui.horizontal_wrapped(|ui| {
@@ -97,13 +97,16 @@ pub fn page_isochron(app: &mut ChemApp, ui: &mut Ui) {
     let colors = Colors::for_rows(&group_colors, &rows);
     let fig = plots::isochron(&rows, &iso, &app.epma.iso_group.label(), &colors, t.curve);
     let mut save = false;
+    let colour_list = crate::combine_plots::colour_groups(app);
     ui.horizontal(|ui| {
         stat(ui, &t, "Isochron age (Ma)", &fmt_pm(iso.age_ma.unwrap_or(f64::NAN), iso.age_2s_ma.unwrap_or(f64::NAN)), t.accent, 170.0);
         stat(ui, &t, "MSWD", &iso.mswd.map(|m| format!("{m:.2}")).unwrap_or("–".into()), t.text, 80.0);
         stat(ui, &t, "n", &iso.n.to_string(), t.text, 50.0);
         stat(ui, &t, "PbO intercept (wt%)", &fmt_pm(iso.intercept, iso.intercept_2s), t.text, 170.0);
         save = ui.button("Save figure…").clicked();
+        crate::combine_plots::colour_menu(ui, &colour_list);
     });
+    let fig = crate::figure::with_view(fig, &app.epma.iso_view);
     offer(app, &fig, "isochron");
     if save {
         save_fig(app, &fig, "isochron");
@@ -137,7 +140,7 @@ pub fn wm_bars(rows: &[Row], idx: &[usize], show_excluded: bool, colors: &Colors
 pub fn page_weighted_mean(app: &mut ChemApp, ui: &mut Ui) {
     let t = app.theme();
     ui.heading("Weighted mean (chemical ages)");
-    ui.label(RichText::new("Inverse-variance weighted on analytical + excess (the random excess of the EPMA session); √MSWD expansion when P < 0.05; systematic term added once. Click a bar to leave it out or include it.").color(t.dim).size(12.0));
+    chemchron_laser::theme::info(ui, &t, "Inverse-variance weighted on analytical + excess (the random excess of the EPMA session); √MSWD expansion when P < 0.05; systematic term added once. Click a bar to leave it out or include it.");
     let choices = group_choices(&app.data.rows, true);
     let mut reject = app.settings.reject_outliers;
     let mut rank = app.settings.rank_by_age;
@@ -198,6 +201,7 @@ pub fn page_weighted_mean(app: &mut ChemApp, ui: &mut Ui) {
         }
     }
     let mut save = false;
+    let colour_list = crate::combine_plots::colour_groups(app);
     ui.horizontal(|ui| {
         if let Some(w) = &wm {
             stat(ui, &t, "Weighted mean (Ma)", &fmt_pm(w.mean, w.total_2s), t.accent, 170.0);
@@ -207,7 +211,9 @@ pub fn page_weighted_mean(app: &mut ChemApp, ui: &mut Ui) {
             ui.label(RichText::new("A weighted mean needs at least 2 usable analyses.").color(t.warn));
         }
         save = ui.button("Save figure…").clicked();
+        crate::combine_plots::colour_menu(ui, &colour_list);
     });
+    let fig = crate::figure::with_view(fig, &app.epma.wm_view);
     offer(app, &fig, "weighted_mean_chemical");
     if save {
         save_fig(app, &fig, "weighted_mean_chemical");

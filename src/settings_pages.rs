@@ -19,7 +19,7 @@ pub fn page_uncertainty(app: &mut ChemApp, ui: &mut Ui) {
     let mut decay = app.settings.upb.decay_in_systematic;
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("Uncertainty model (chemical ages)");
-        ui.label(RichText::new("1. Random excess per analysis (2σ, % of age), from each EPMA session's reference materials: the excess that brings their pooled MSWD to 1; sessions with too few use the project value, then the manual value. It enters weights, MSWD and outlier rejection.\n2. Systematic per session (2σ %): manual, or from the long-term log (between-session scatter). Added once to means and isochrons, and to each analysis's total uncertainty.").color(t.dim).size(12.0));
+        chemchron_laser::theme::info(ui, &t, "1. Random excess per analysis (2σ, % of age), from each EPMA session's reference materials: the excess that brings their pooled MSWD to 1; sessions with too few use the project value, then the manual value. It enters weights, MSWD and outlier rejection.\n2. Systematic per session (2σ %): manual, or from the long-term log (between-session scatter). Added once to means and isochrons, and to each analysis's total uncertainty.");
         ui.horizontal(|ui| {
             ui.label("Mineral");
             for mm in MINERAL_NAMES {
@@ -148,11 +148,11 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
         ui.heading(match which {
             Which::General => "General",
             Which::Decay => "Decay constants",
-            Which::Epma => "EPMA settings",
+            Which::Epma => "Display settings",
         });
         if general {
             section(ui, &t, "Where settings are stored", |ui| {
-                ui.label(RichText::new("Lab settings are shared by all projects and kept as readable JSON files in one settings folder. A project file (*.chemchron.json) holds only that project's analyses, links and laser session.").color(t.dim).size(12.0));
+                chemchron_laser::theme::info(ui, &t, "Lab settings are shared by all projects and kept as readable JSON files in one settings folder. A project file (*.chemchron.json) holds only that project's analyses, links and laser session.");
                 ui.label(RichText::new(format!("Settings folder: {}", s.dir.display())).strong());
                 egui::Grid::new("settings_files").striped(true).show(ui, |ui| {
                     for (f, what) in chemchron_core::workdir::SETTINGS_FILES {
@@ -202,19 +202,30 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
                 if ui.button("Reset to the recommended values").clicked() {
                     s.decay = DecayConstants::default();
                 }
-                ui.label(RichText::new("The decay constants recommended by Steiger & Jäger (1977), with the present-day ²³⁸U/²³⁵U of Hiess et al. (2012), which moves ²⁰⁷Pb/²⁰⁶Pb ages by under 1 Ma and chemical ages by far less than the older value of 137.88. Every part uses this one set: chemical ages, isochrons, U–Pb ages and concordia, and the open laser session.").color(t.dim).size(12.0));
+                chemchron_laser::theme::info(ui, &t, "The decay constants recommended by Steiger & Jäger (1977), with the present-day ²³⁸U/²³⁵U of Hiess et al. (2012), which moves ²⁰⁷Pb/²⁰⁶Pb ages by under 1 Ma and chemical ages by far less than the older value of 137.88. Every part uses this one set: chemical ages, isochrons, U–Pb ages and concordia, and the open laser session.");
             });
         }
         if epma {
             section(ui, &t, "Displayed decimal places", |ui| {
                 let dp = &mut s.decimals;
                 egui::Grid::new("dp").show(ui, |ui| {
-                    for (label, v) in [("Ages (Ma, %)", &mut dp.age), ("Oxides (wt%)", &mut dp.wt_pct), ("apfu", &mut dp.apfu), ("CSUTPS, end-members", &mut dp.csutps), ("Site sums", &mut dp.site_sum), ("Calculated PbO", &mut dp.pb_calc)] {
+                    for (label, v) in [
+                        ("Ages (Ma, %)", &mut dp.age),
+                        ("Oxides (wt%)", &mut dp.wt_pct),
+                        ("apfu", &mut dp.apfu),
+                        ("CSUTPS, end-members", &mut dp.csutps),
+                        ("Site sums", &mut dp.site_sum),
+                        ("Calculated PbO", &mut dp.pb_calc),
+                        ("Laser contents (µg/g)", &mut dp.conc),
+                        ("U–Pb ratios", &mut dp.ratio),
+                    ] {
                         ui.label(label);
                         ui.add(egui::DragValue::new(v).range(0..=8));
                         ui.end_row();
                     }
                 });
+                ui.checkbox(&mut dp.laser_fixed, "Also on the laser pages (ages, ratios, contents)")
+                    .on_hover_text("Off: the laser pages show each value with two significant digits of its uncertainty");
             });
         }
         if epma {
@@ -228,7 +239,8 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
         if epma {
             section(ui, &t, "Table display", |ui| {
                 other |= ui.checkbox(&mut s.show_actual_below_dl, "Show measured values below detection limit (otherwise 'b.d.l.')").changed();
-                other |= ui.checkbox(&mut s.show_uncertainty_columns, "Show oxide 2σ and detection-limit columns").changed();
+                other |= ui.checkbox(&mut s.show_uncertainty_columns, "Show oxide 2σ and detection-limit columns (EPMA)").changed();
+                other |= ui.checkbox(&mut s.show_te_uncertainty_columns, "Show 2σ and detection-limit columns of laser contents (µg/g)").changed();
             });
         }
         if general {
@@ -297,7 +309,7 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
             });
         }
         if epma {
-            section(ui, &t, "Automatic mineral identification (wt%)", |ui| {
+            section(ui, &t, "EPMA: automatic mineral identification (wt%)", |ui| {
                 let th = &mut s.thresholds;
                 egui::Grid::new("thr").show(ui, |ui| {
                     for (label, v) in [
@@ -309,13 +321,25 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
                         ("Oxide: ThO₂ + UO₂ at least", &mut th.oxide_thpu_min),
                         ("Oxide: P₂O₅ below", &mut th.oxide_p2o5_max),
                         ("Oxide: SiO₂ below", &mut th.oxide_sio2_max),
+                        ("Garnet: SiO₂ at least", &mut th.garnet_sio2_min),
+                        ("Garnet: SiO₂ at most", &mut th.garnet_sio2_max),
+                        ("Garnet: Al₂O₃ at least", &mut th.garnet_al2o3_min),
+                        ("Garnet: Al₂O₃ at most", &mut th.garnet_al2o3_max),
+                        ("Garnet: FeO + MgO + MnO + CaO at least", &mut th.garnet_fmmc_min),
+                        ("Melt: SiO₂ at least", &mut th.melt_sio2_min),
+                        ("Melt: Al₂O₃ at least", &mut th.melt_al2o3_min),
+                        ("Melt: Al₂O₃ at most", &mut th.melt_al2o3_max),
+                        ("Melt: Na₂O + K₂O at least", &mut th.melt_alkali_min),
                     ] {
                         ui.label(label);
                         ui.add(egui::DragValue::new(v).speed(0.1).range(0.0..=100.0));
                         ui.end_row();
                     }
                 });
-                ui.label(RichText::new("Applies to new imports and to Mineral > Identify again. Zircon is never assigned automatically.").color(t.dim).size(12.0));
+                chemchron_laser::theme::info(ui, &t, "Applies to new imports and to Mineral > Identify again. Zircon is never assigned automatically.");
+                ui.add_space(4.0);
+                ui.checkbox(&mut th.garnet_fe3, "Garnet: Fe3+ from charge balance (8 cations, 12 O; Droop 1987)")
+                    .on_hover_text("Off: all Fe as Fe2+ (end-members Alm, Prp, Grs, Sps, Uv). On: Fe3+ from the cation sum, with andradite. Fe3+ (apfu) is shown either way.");
             });
         }
     });
@@ -355,5 +379,7 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
     }
     if numbers {
         app.reprocess("decay constants or decimals changed");
+    } else if app.settings.thresholds.garnet_fe3 != before_th.garnet_fe3 {
+        app.reprocess("garnet Fe3+ setting changed");
     }
 }

@@ -199,7 +199,7 @@ impl TraceApp {
         let files = self.session.files.clone();
         section(ui, &t, "Source files", |ui| {
             if files.is_empty() {
-                ui.label(RichText::new("The demo session is calculated, not read from files. Open your own data with the buttons above.").color(t.dim));
+                crate::theme::info(ui, &t, "The demo session is calculated, not read from files. Open your own data with the buttons above.");
                 return;
             }
             let format = files.first().map_or(String::new(), |f| f.format.clone());

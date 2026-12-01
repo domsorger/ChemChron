@@ -249,7 +249,7 @@ pub fn report(session: &Session, red: &Reduction) -> QaReport {
             out.rows.push(QaRow {
                 group: g.name.clone(),
                 material: rm.name.clone(),
-                quantity: format!("{} (ppm)", c.name),
+                quantity: format!("{} (µg/g)", c.name),
                 measured: w.mean,
                 measured_2s: w.unc2s_mswd,
                 accepted: accepted.value,

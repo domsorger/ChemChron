@@ -86,6 +86,7 @@ pub struct EpmaState {
 }
 
 pub fn show(app: &mut ChemApp, ui: &mut Ui) {
+    crate::combine_plots::apply_colour_change(app, ui.ctx());
     frame_part(app, ui, "epma", nav_ui, |app, ui| match app.epma.page {
         Page::Data => page_data(app, ui),
         Page::Geochronology => page_tables(app, ui, false),
@@ -107,7 +108,7 @@ fn nav_ui(app: &mut ChemApp, ui: &mut Ui) {
     ];
     nav(ui, &t, &mut app.epma.page, &pages);
     ui.add_space(12.0);
-    ui.label(RichText::new("Electron microprobe Th–U–Pb dating. Plots, linked laser data and the long-term logs are in Combined results.").color(t.dim).size(11.5));
+    ui.label(RichText::new("Electron microprobe Th–U–Pb dating, and the composition of minerals and glass (mineral formulae, garnet end-members, melt). Plots, linked laser data and the long-term logs are in Combined results.").color(t.dim).size(11.5));
 }
 
 pub fn import_files(app: &mut ChemApp, paths: Vec<PathBuf>, append: bool) {
@@ -148,10 +149,16 @@ pub fn import_files(app: &mut ChemApp, paths: Vec<PathBuf>, append: bool) {
 }
 
 fn page_data(app: &mut ChemApp, ui: &mut Ui) {
+    // Ctrl+V on this page (no text field being edited) imports the copied table
+    if !app.epma.paste_open && ui.ctx().memory(|m| m.focused().is_none()) {
+        if let Some(text) = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None })) {
+            paste_from_clipboard(app, Some(text));
+        }
+    }
     let t = app.theme();
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("EPMA data");
-        ui.label(RichText::new("Raw microprobe exports (Point, Comment, …(Mass%)) or ChemChron CSV tables with Label, ThO2, UO2, PbO. Each file becomes one EPMA session.").color(t.dim));
+        chemchron_laser::theme::info(ui, &t, "Raw microprobe exports (Point, Comment, …(Mass%)) or ChemChron CSV tables with Label, ThO2, UO2, PbO. Each file becomes one EPMA session.");
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Import EPMA data (.csv)…").on_hover_text("Replace the table with these files").clicked() {
@@ -164,8 +171,12 @@ fn page_data(app: &mut ChemApp, ui: &mut Ui) {
                     import_files(app, p, true);
                 }
             }
-            if ui.button("Paste from clipboard…").clicked() {
-                app.epma.paste_open = true;
+            if ui
+                .button("Paste from clipboard")
+                .on_hover_text("Imports the table you copied (spreadsheet or microprobe software, header row included) and adds it to the analyses. Ctrl+V on this page does the same.")
+                .clicked()
+            {
+                paste_from_clipboard(app, None);
             }
             if ui.button("Add single point…").clicked() {
                 app.epma.add_point_open = true;
@@ -213,7 +224,7 @@ fn page_data(app: &mut ChemApp, ui: &mut Ui) {
             let mut v: Vec<String> = PARENT_OXIDES.iter().map(|s| s.to_string()).collect();
             v.extend(app.data.active.iter().cloned());
             ui.label(v.join(", "));
-            ui.label(RichText::new("Al₂O₃ and ZrO₂ are contamination monitors only and never enter the formula (ZrO₂ does in zircon).").color(t.dim).size(12.0));
+            chemchron_laser::theme::info(ui, &t, "Al₂O₃ and ZrO₂ are contamination monitors only and never enter the formula (ZrO₂ does in zircon).");
         });
         sessions_section(app, ui);
     });
@@ -270,6 +281,37 @@ fn sessions_section(app: &mut ChemApp, ui: &mut Ui) {
             }
         });
     });
+}
+
+/// Imports a copied table straight away: from the system clipboard, or the
+/// text of a Ctrl+V. Added to the analyses already there. When the clipboard
+/// can't be read, the paste window opens instead.
+pub fn paste_from_clipboard(app: &mut ChemApp, text: Option<String>) {
+    let text = match text {
+        Some(t) => t,
+        None => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+            Ok(t) => t,
+            Err(_) => {
+                app.epma.paste_open = true;
+                app.say("The clipboard could not be read: paste the table into the window (Ctrl+V).", true);
+                return;
+            }
+        },
+    };
+    let table = chemchron_core::epma::clipboard_table(&text);
+    let recognised = table.first().is_some_and(|h| !chemchron_core::epma::describe_pasted_columns(h).0.is_empty());
+    if table.len() < 2 || !recognised {
+        app.say("The clipboard holds no EPMA table: copy the rows with their header (Label and oxides, or the microprobe's Point, Comment, …(Mass%)).", true);
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("chemchron-paste-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join("pasted data.csv");
+    if std::fs::write(&p, chemchron_core::epma::table_to_csv(&table)).is_ok() {
+        let append = !app.data.rows.is_empty();
+        import_files(app, vec![p.clone()], append);
+        let _ = std::fs::remove_file(&p);
+    }
 }
 
 fn paste_window(app: &mut ChemApp, ctx: &egui::Context) {
@@ -430,14 +472,14 @@ fn apply_action(a: &Action, r: &mut Row, refs: &chemchron_core::reference::Refs,
             if truthy(r, "No_EPMA") {
                 set(r, "Mineral", jstr(*m));
             } else {
-                chemchron_core::formula::recompute_mineral_formula_for_row(r, active, m, dp);
+                chemchron_core::formula::recompute_mineral_formula_for_row(r, active, m, dp, th.garnet_fe3);
             }
         }
         Action::Reidentify => {
             if !truthy(r, "No_EPMA") {
                 let w = chemchron_core::formula::oxide_wt_from_processed(r, active);
                 let m = chemchron_core::formula::identify_mineral(&w, th);
-                chemchron_core::formula::recompute_mineral_formula_for_row(r, active, m, dp);
+                chemchron_core::formula::recompute_mineral_formula_for_row(r, active, m, dp, th.garnet_fe3);
             }
         }
         Action::EpmaSession(s) => {
@@ -580,7 +622,7 @@ fn reference_items(ui: &mut Ui, c: &MenuCtx, a: &mut Option<Action>) {
 }
 
 fn mineral_items(ui: &mut Ui, a: &mut Option<Action>) {
-    for m in MINERAL_NAMES {
+    for m in MINERAL_NAMES.iter().chain(chemchron_core::constants::COMPOSITION_PHASES.iter()).copied() {
         if ui.button(format!("{m} ({})", mineral_abbreviation(m))).clicked() {
             *a = Some(Action::Mineral(m));
             ui.close();
@@ -698,7 +740,7 @@ pub fn row_actions(app: &mut ChemApp, ui: &mut Ui, sel: &[usize], cols: &[String
                 }
             });
         });
-        ui.label(RichText::new("Double-click a label, comment or session to edit it (comments and sessions: for all selected rows).").color(t.dim).size(11.5));
+        chemchron_laser::theme::info(ui, &t, "Double-click a label, comment or session to edit it (comments and sessions: for all selected rows).");
     });
     app.epma.menu = m;
     if let Some(a) = a {
@@ -880,8 +922,10 @@ fn page_tables(app: &mut ChemApp, ui: &mut Ui, composition: bool) {
     let refs_view = app.epma.show_refs;
     let cols = if composition { columns::mineral_columns(&app.data.active, &app.data.trace, refs_view) } else { columns::age_columns(refs_view, false) };
     let cols: Vec<String> = if app.settings.show_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")).collect() };
+    let cols: Vec<String> = if app.settings.show_te_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_ppm") && !c.ends_with("_LOD_ppm")).collect() };
     let subset: Vec<usize> =
         app.data.rows.iter().enumerate().filter(|(_, r)| truthy(r, "Is_Reference") == refs_view && !truthy(r, "No_EPMA")).map(|(i, _)| i).collect();
+    let cols = columns::keep_for_minerals(cols, subset.iter().map(|i| &app.data.rows[*i]));
     let id = format!("epma_table_{composition}_{refs_view}");
     {
         let st = table_state(app, composition, refs_view);

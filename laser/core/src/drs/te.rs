@@ -59,6 +59,15 @@ pub struct TeModel {
     pub calibrations: Vec<Option<ChannelCalibration>>,
     pub dwell_s: f64,
     pub dwell_estimated: bool,
+    /// Dwell time of each channel (s): its own value, else `dwell_s`.
+    pub dwells: Vec<f64>,
+}
+
+impl TeModel {
+    /// The dwell time of a channel in seconds.
+    pub fn dwell(&self, channel: usize) -> f64 {
+        self.dwells.get(channel).copied().filter(|d| *d > 0.0).unwrap_or(self.dwell_s)
+    }
 }
 
 fn element_of(session: &Session, channel: usize) -> Option<String> {
@@ -153,6 +162,7 @@ pub fn run(session: &Session, out: &mut Reduction) {
         calibrations: vec![None; n_channels],
         dwell_s,
         dwell_estimated,
+        dwells: inputs.channels.iter().map(|c| settings.dwell_per_channel.get(&c.name).copied().filter(|d| *d > 0.0).unwrap_or(dwell_s)).collect(),
     };
     let k = session.settings.outlier_k;
     let mut missing: Vec<String> = Vec::new();
@@ -345,7 +355,7 @@ fn select_values(session: &Session, red: &Reduction, s: &Selection, result: &Sel
                 Some((mean_b, sd_b, n_b)) if sensitivity > 0.0 && n_b > 0 => {
                     let n_b = n_b as f64;
                     let longerich = |sd: f64| 3.0 * sd / sensitivity * (1.0 / n_b + 1.0 / n_a).sqrt();
-                    let dwell = model.dwell_s;
+                    let dwell = model.dwell(channel);
                     let pettke = (3.29 * (mean_b.max(0.0) * dwell * n_a * (1.0 + n_a / n_b)).sqrt() + 2.71)
                         / (n_a * dwell * sensitivity);
                     (

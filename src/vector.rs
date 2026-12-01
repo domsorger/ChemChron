@@ -98,8 +98,15 @@ pub fn layout(fig: &Figure, w_mm: f64, h_mm: f64, font_pt: f64, with_title: bool
     let (l, r, b) = if fig.bare { (fs, fs, fs) } else { (fs * 5.4, fs * 1.2, fs * 4.0) };
     let pw = (w - l - r).max(10.0);
     let ph = (h - top - b).max(10.0);
-    let (x0, x1) = fig.x;
-    let (ya, yb) = if fig.log_y { (fig.y.0.max(1e-30).log10(), fig.y.1.max(1e-30).log10()) } else { fig.y };
+    let (mut x0, mut x1) = fig.x;
+    let (mut ya, mut yb) = if fig.log_y { (fig.y.0.max(1e-30).log10(), fig.y.1.max(1e-30).log10()) } else { fig.y };
+    if fig.bare && x1 > x0 && yb > ya {
+        // ternaries: one scale on both axes (equilateral triangle on any page shape)
+        let per = ((x1 - x0) / pw).max((yb - ya) / ph);
+        let (cx, cy) = (0.5 * (x0 + x1), 0.5 * (ya + yb));
+        (x0, x1) = (cx - 0.5 * per * pw, cx + 0.5 * per * pw);
+        (ya, yb) = (cy - 0.5 * per * ph, cy + 0.5 * per * ph);
+    }
     let sx = |x: f64| l + (x - x0) / (x1 - x0) * pw;
     let sy = |y: f64| {
         let v = if fig.log_y { y.max(1e-30).log10() } else { y };

@@ -112,6 +112,12 @@ impl TraceApp {
             if self.red.te.is_some() {
                 options.push((ResultsView::Elements, "Elements"));
             }
+            // a view this session doesn't have (e.g. Ages in a trace-element session): the first one it has
+            if !options.iter().any(|o| o.0 == view) {
+                if let Some(first) = options.first() {
+                    view = first.0;
+                }
+            }
             theme::segmented(ui, &t, &mut view, &options);
             if view != self.results.view {
                 self.results.view = view;
@@ -239,19 +245,19 @@ impl TraceApp {
         let m = self.results.uncertainty;
         match self.results.view {
             ResultsView::Ratios => match column {
-                0 => fmt_pm(u.r68.mean, m.of_ratio(&u.r68, self.sys_pct(0))),
-                1 => fmt_pm(u.r75.mean, m.of_ratio(&u.r75, self.sys_pct(1))),
-                2 => fmt_pm(u.r76.mean, m.of_ratio(&u.r76, self.sys_pct(2))),
-                3 => u.r82.as_ref().map_or("–".to_string(), |r| fmt_pm(r.mean, m.of_ratio(r, self.sys_pct(3)))),
+                0 => crate::theme::fmt_pm_kind(u.r68.mean, m.of_ratio(&u.r68, self.sys_pct(0)), crate::theme::ValueKind::Ratio),
+                1 => crate::theme::fmt_pm_kind(u.r75.mean, m.of_ratio(&u.r75, self.sys_pct(1)), crate::theme::ValueKind::Ratio),
+                2 => crate::theme::fmt_pm_kind(u.r76.mean, m.of_ratio(&u.r76, self.sys_pct(2)), crate::theme::ValueKind::Ratio),
+                3 => u.r82.as_ref().map_or("–".to_string(), |r| crate::theme::fmt_pm_kind(r.mean, m.of_ratio(r, self.sys_pct(3)), crate::theme::ValueKind::Ratio)),
                 4 => fixed(u.rho_68_75, 2),
                 5 => fixed(u.rho_76_38, 2),
-                _ => fmt_pm(u.r38, u.r38_prop2s),
+                _ => crate::theme::fmt_pm_kind(u.r38, u.r38_prop2s, crate::theme::ValueKind::Ratio),
             },
             _ => match column {
-                0 => fmt_pm(u.a68.age, m.of_age(&u.a68, self.sys_pct(0))),
-                1 => fmt_pm(u.a75.age, m.of_age(&u.a75, self.sys_pct(1))),
-                2 => fmt_pm(u.a76.age, m.of_age(&u.a76, self.sys_pct(2))),
-                3 => u.a82.as_ref().map_or("–".to_string(), |a| fmt_pm(a.age, m.of_age(a, self.sys_pct(3)))),
+                0 => crate::theme::fmt_pm_kind(u.a68.age, m.of_age(&u.a68, self.sys_pct(0)), crate::theme::ValueKind::Age),
+                1 => crate::theme::fmt_pm_kind(u.a75.age, m.of_age(&u.a75, self.sys_pct(1)), crate::theme::ValueKind::Age),
+                2 => crate::theme::fmt_pm_kind(u.a76.age, m.of_age(&u.a76, self.sys_pct(2)), crate::theme::ValueKind::Age),
+                3 => u.a82.as_ref().map_or("–".to_string(), |a| crate::theme::fmt_pm_kind(a.age, m.of_age(a, self.sys_pct(3)), crate::theme::ValueKind::Age)),
                 4 => fixed(u.discordance_pct, 1),
                 5 => fmt_sig(u.th_u, 3),
                 _ => fixed(u.f206_pct_204, 2),
@@ -399,7 +405,7 @@ impl TraceApp {
                 .header(22.0, |mut h| {
                     h.col(|ui| { ui.label(RichText::new("Analysis").strong().size(12.5)); });
                     for (c, n) in names.iter().enumerate() {
-                        h.col(|ui| self.header_cell(ui, &format!("{n} (ppm)"), c));
+                        h.col(|ui| self.header_cell(ui, &format!("{n} (µg/g)"), c));
                     }
                 })
                 .body(|body| {
@@ -413,10 +419,10 @@ impl TraceApp {
                         for c in &channels {
                             row.col(|ui| match results[index].te.get(*c).and_then(|v| v.as_ref()) {
                                 Some(v) if v.below_lod => {
-                                    ui.add(egui::Label::new(RichText::new(format!("< LOD ({})", fmt_sig(v.lod(lod), 2))).size(12.5).color(warn)).selectable(false).truncate());
+                                    ui.add(egui::Label::new(RichText::new(format!("b.d.l. (< {})", fmt_sig(v.lod(lod), 2))).size(12.5).color(warn)).selectable(false).truncate());
                                 }
                                 Some(v) => {
-                                    ui.add(egui::Label::new(RichText::new(fmt_pm(v.ppm, m.of_te(v))).size(12.5)).selectable(false).truncate());
+                                    ui.add(egui::Label::new(RichText::new(crate::theme::fmt_pm_kind(v.ppm, m.of_te(v), crate::theme::ValueKind::Content)).size(12.5)).selectable(false).truncate());
                                 }
                                 None => {
                                     ui.add(egui::Label::new(RichText::new("–").color(dim)).selectable(false));

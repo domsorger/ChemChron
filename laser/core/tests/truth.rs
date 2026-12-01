@@ -269,8 +269,8 @@ fn below_detection_values_are_flagged_and_never_zero() {
     }
     assert!(below > 0, "monazite spots carry almost no 204Pb");
     let table = export::results_table(&s, &red);
-    let column = table.headers.iter().position(|h| h == "Pb204 ppm").unwrap();
-    assert!(table.rows.iter().any(|row| matches!(&row[column], export::Cell::Text(t) if t == "< LOD")));
+    let column = table.headers.iter().position(|h| h == "Pb204 µg/g").unwrap();
+    assert!(table.rows.iter().any(|row| matches!(&row[column], export::Cell::Text(t) if t == "b.d.l.")));
 }
 
 #[test]

@@ -77,7 +77,7 @@ impl TraceApp {
                     MapColour::Age68 => "206Pb/238U age".into(),
                     MapColour::Age76 => "207Pb/206Pb age".into(),
                     MapColour::Discordance => "discordance".into(),
-                    MapColour::Element(i) => format!("{} (ppm)", te_channels.iter().find(|x| x.0 == i).map(|x| x.1.as_str()).unwrap_or("?")),
+                    MapColour::Element(i) => format!("{} (µg/g)", te_channels.iter().find(|x| x.0 == i).map(|x| x.1.as_str()).unwrap_or("?")),
                 }
             };
             egui::ComboBox::from_id_salt("map_colour").selected_text(label(self.map.colour)).width(160.0).show_ui(ui, |ui| {
@@ -207,7 +207,7 @@ impl TraceApp {
             }
         }
         let _ = (Align2::LEFT_TOP, FontId::default());
-        ui.label(RichText::new("Positions from the laser log; circles at spot size. Click a spot to select it (the Signal page then shows it).").color(t.dim).size(11.5));
+        crate::theme::info(ui, &t, "Positions from the laser log; circles at spot size. Click a spot to select it (the Signal page then shows it).");
     }
 }
 

@@ -41,7 +41,7 @@ const EPMA_PAGES: [epma::Page; 3] = [
     epma::Page::Composition,
 ];
 
-const COMBINE_PAGES: [combine::Page; 12] = [
+const COMBINE_PAGES: [combine::Page; 13] = [
     combine::Page::Data,
     combine::Page::Summary,
     combine::Page::Isochron,
@@ -50,6 +50,7 @@ const COMBINE_PAGES: [combine::Page; 12] = [
     combine::Page::UpbMean,
     combine::Page::Ree,
     combine::Page::Composition,
+    combine::Page::Profiles,
     combine::Page::Compare,
     combine::Page::AgeDist,
     combine::Page::LongTerm,
@@ -474,14 +475,11 @@ fn pasted_epma_data_is_imported() {
     h.state_mut().part = Part::Epma;
     h.state_mut().epma.page = epma::Page::Data;
     h.run_steps(3);
-    h.get_by_label("Paste from clipboard…").click();
-    h.run_steps(3);
-    h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).last().unwrap().click();
-    h.run_steps(2);
+    assert!(h.query_by_label("Paste from clipboard").is_some(), "the button");
+    // Ctrl+V on the Data page imports the copied table at once, without a window
     h.event(egui::Event::Paste("Label\tThO2\tUO2\tPbO\nA_1\t5.0\t0.5\t0.6\nA_2\t6.0\t0.4\t0.7\n".into()));
     h.run_steps(3);
-    h.get_by_label("Import").click();
-    h.run_steps(3);
+    assert!(!h.state().epma.paste_open);
     assert_eq!(h.state().data.rows.len(), 2, "{:?}", h.state().notice);
 }
 
@@ -970,9 +968,9 @@ fn the_demo_has_a_upb_and_a_trace_element_session_linked_to_epma() {
     chemchron::demo::load(h.state_mut());
     h.run_steps(2);
     let a = h.state();
-    // the U–Pb session is open, the trace-element session waits in the project
+    // the U–Pb session is open, the trace-element and inclusion sessions wait in the project
     assert!(a.laser.red.upb.is_some() && a.laser.red.te.is_none(), "U–Pb only");
-    assert_eq!(a.laser_waiting.len(), 1);
+    assert_eq!(a.laser_waiting.len(), 2);
     // two verified secondaries next to the primary, both used for the excess
     let m = a.laser.red.upb.as_ref().unwrap();
     let r68 = m.ratio(RatioKind::R68).unwrap();
@@ -1001,4 +999,130 @@ fn the_demo_has_a_upb_and_a_trace_element_session_linked_to_epma() {
     let te = &a.laser_waiting[0].session;
     assert!(te.groups.iter().any(|g| g.name == "NIST612"));
     assert!(te.settings.te.enabled && !te.settings.upb.enabled);
+}
+
+#[test]
+fn demo_has_garnet_glass_and_inclusions_linked() {
+    use chemchron_core::row::{num, text};
+    let mut h = harness(false);
+    chemchron::demo::load(h.state_mut());
+    h.run_steps(2);
+    let app = h.state();
+    let garnet = app.data.rows.iter().filter(|r| text(r, "Mineral") == "Garnet").count();
+    let melt: Vec<&chemchron_core::row::Row> = app.data.rows.iter().filter(|r| text(r, "Mineral") == "Melt" && !chemchron_core::row::truthy(r, "No_EPMA")).collect();
+    assert!(garnet >= 39, "garnet analyses: {garnet}");
+    assert_eq!(melt.len(), 5, "glass analyses");
+    let p = app.data.rows.iter().find(|r| text(r, "Label") == "DEMO-GRT_profile Line 021").expect("profile point");
+    assert!(num(p, "Stage_X").is_some() && num(p, "X_sps").is_some_and(|x| x > 0.05), "core of the profile is Mn-rich");
+    assert!(melt.iter().all(|r| num(r, "ASI").is_some_and(|a| a > 1.0 && a < 1.3)), "peraluminous glass");
+    // the inclusions took their contents from EPMA and reached Combined results as melt
+    let rb: Vec<f64> = app
+        .data
+        .rows
+        .iter()
+        .filter(|r| text(r, "Label").ends_with("_incl") && text(r, "Mineral") == "Melt")
+        .filter_map(|r| num(r, "Rb_ppm"))
+        .collect();
+    assert!(rb.len() >= 8, "melt inclusion rows with Rb: {}", rb.len());
+    let mean = rb.iter().sum::<f64>() / rb.len() as f64;
+    assert!((mean / 233.0 - 1.0).abs() < 0.15, "Rb of the melt inclusions {mean}");
+    // the inclusion session is kept with the others
+    chemchron::laser_sessions::switch_to(h.state_mut(), 1);
+    let app = h.state();
+    let glassy = app.laser.session.selections.iter().find(|s| s.label == "DEMO-GRT_2_incl").and_then(|s| s.inclusion.clone()).expect("inclusion");
+    assert_eq!(glassy.majors, chemchron_laser_core::model::MajorsSource::EpmaByLabel);
+    if let chemchron_laser_core::model::InclusionScale::InternalStandard(c) = glassy.scale {
+        assert!((c.ppm / 40090.0 - 1.0).abs() < 0.03, "K from the glass analysis: {}", c.ppm);
+    } else {
+        panic!("the garnet recipe scales by K");
+    }
+}
+
+#[test]
+fn a_copied_table_is_pasted_straight_into_the_epma_data() {
+    use chemchron_core::row::text;
+    let mut h = harness(false);
+    // a garnet table as copied from a spreadsheet: tabs, decimal commas
+    let copied = "Label\tSiO2\tAl2O3\tFeO\tMgO\tMnO\tCaO\nGrt_a_1\t37,9\t21,4\t32,1\t5,3\t1,0\t2,4\nGrt_a_2\t38,0\t21,5\t31,8\t5,5\t0,9\t2,5\n";
+    chemchron::epma::paste_from_clipboard(h.state_mut(), Some(copied.to_string()));
+    h.run_steps(2);
+    let app = h.state();
+    let g: Vec<_> = app.data.rows.iter().filter(|r| text(r, "Label").starts_with("Grt_a")).collect();
+    assert_eq!(g.len(), 2, "both rows imported");
+    assert!(g.iter().all(|r| text(r, "Mineral") == "Garnet"));
+    assert!(!app.epma.paste_open, "no window needed");
+    // text that is no EPMA table leaves the data alone
+    let n = app.data.rows.len();
+    chemchron::epma::paste_from_clipboard(h.state_mut(), Some("just some words".into()));
+    assert_eq!(h.state().data.rows.len(), n);
+}
+
+#[test]
+fn the_demo_garnet_profile_has_epma_and_laser_points() {
+    use chemchron_core::profile::{profile_names, profile_points, ProfileOptions};
+    use chemchron_core::row::num;
+    let mut h = harness(false);
+    chemchron::demo::load(h.state_mut());
+    h.state_mut().part = Part::Combine;
+    h.state_mut().combine.page = combine::Page::Profiles;
+    h.run_steps(3);
+    let app = h.state();
+    let names = profile_names(&app.data.rows);
+    assert!(names.iter().any(|n| n.0 == "DEMO-GRT_profile" && n.1 >= 41), "{names:?}");
+    let (pts, with_xy) = profile_points(&app.data.rows, "DEMO-GRT_profile", &ProfileOptions::default());
+    assert!(with_xy, "distances from the stage positions");
+    // 41 points 30 µm apart along a straight line
+    let last = pts.iter().map(|p| p.distance_um).fold(0.0, f64::max);
+    assert!((last - 1200.0).abs() < 5.0, "length {last}");
+    // core rich in Mn (spessartine) and, from the laser spots on the same points, in Y
+    let at = |d: f64, f: &str| pts.iter().filter(|p| (p.distance_um - d).abs() < 1.0).find_map(|p| num(&app.data.rows[p.row], f));
+    assert!(at(600.0, "X_sps").unwrap() > 2.0 * at(0.0, "X_sps").unwrap());
+    let (yc, yr) = (at(600.0, "Y_ppm").expect("laser Y at the core point"), at(0.0, "Y_ppm").expect("laser Y at the rim point"));
+    assert!(yc > 2.0 * yr, "Y core {yc} rim {yr}");
+    assert_eq!(app.combine.prof_name, "DEMO-GRT_profile");
+}
+
+#[test]
+fn a_profile_is_put_together_by_hand_from_selected_rows() {
+    use chemchron_core::row::text;
+    let mut h = harness(false);
+    chemchron::demo::load(h.state_mut());
+    let ids: Vec<String> = h.state().data.rows.iter().filter(|r| text(r, "Label").starts_with("DEMO-GRT_profile Line 00")).map(|r| text(r, "Row_ID")).take(4).collect();
+    assert_eq!(ids.len(), 4);
+    {
+        let app = h.state_mut();
+        app.combine.comp_table.selected = ids.iter().cloned().collect();
+        app.part = Part::Combine;
+        app.combine.page = combine::Page::Profiles;
+    }
+    h.run_steps(3);
+    h.get_by_label("New profile from the 4 selected rows").click();
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.combine.prof_manual.len(), 1);
+    assert_eq!(app.combine.prof_manual_sel, Some(0));
+    let (pts, with_xy) = chemchron_core::profile::manual_profile_points(&app.data.rows, &app.combine.prof_manual[0], &chemchron_core::profile::ProfileOptions::default());
+    assert!(with_xy && pts.len() == 4);
+    let last = pts.last().unwrap().distance_um;
+    assert!((last - 90.0).abs() < 1.0, "three steps of 30 µm: {last}");
+    // saved with the project's plot choices
+    let v = chemchron::plot_settings::to_value(app);
+    assert_eq!(v["profiles"]["manual"][0]["points"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn a_group_colour_is_changed_from_a_plot() {
+    let mut h = harness(false);
+    chemchron::demo::load(h.state_mut());
+    h.state_mut().part = Part::Combine;
+    h.state_mut().combine.page = combine::Page::Composition;
+    h.run_steps(3);
+    h.get_by_label("Colours").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Group colours").is_some(), "the colours window opens");
+    // what a colour button hands on when its colour is changed
+    h.state_mut();
+    h.ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("cc_group_colour_change"), ("DEMO-GRT".to_string(), [10u8, 20, 30])));
+    h.run_steps(2);
+    assert_eq!(h.state().settings.flag_colors.get("DEMO-GRT").map(|s| s.to_lowercase()), Some("#0a141e".into()));
 }

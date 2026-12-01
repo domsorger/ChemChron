@@ -150,7 +150,7 @@ impl TraceApp {
             });
             ui.add_space(4.0);
             self.concordia_plot(ui, &points);
-            ui.label(RichText::new("Ellipses show 2s with propagated uncertainties. Scroll to zoom, drag to pan, click an ellipse to select the analysis.").color(t.dim).size(11.5));
+            crate::theme::info(ui, &t, "Ellipses show 2s with propagated uncertainties. Scroll to zoom, drag to pan, click an ellipse to select the analysis.");
         });
     }
 
@@ -328,7 +328,7 @@ impl TraceApp {
             let c = group_color(me.color);
             let shape: Vec<Pos2> = ellipse(&me.point, 48).iter().map(|(a, b)| f.pos(*a, *b)).collect();
             clip.add(Shape::convex_polygon(shape, c.linear_multiply(0.45), Stroke::new(2.0, t.text)));
-            ui.label(RichText::new("Drag the selection's edges on the signal: the ellipse follows. Faded: other analyses of its group.").color(t.dim).size(11.0));
+            crate::theme::info(ui, &t, "Drag the selection's edges on the signal: the ellipse follows. Faded: other analyses of its group.");
         });
     }
 

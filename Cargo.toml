@@ -1,6 +1,6 @@
 [package]
 name = "chemchron"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["Dominik Sorger"]
@@ -15,6 +15,7 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 egui = "0.37"
 egui_extras = { version = "0.37", default-features = false }
 rfd = "0.17"
+arboard = { version = "3", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
 epaint_default_fonts = "0.37"
 resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }

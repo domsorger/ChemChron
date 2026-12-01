@@ -63,7 +63,9 @@ Each part also works on its own.
 - A **synthetic demo dataset** is in [`testdata/epma/examples`](testdata/epma/examples);
   LA-ICP-MS > Data > Demo session opens a simulated project with a U–Pb session
   (primary 44069, secondaries MB508 and MI506), a trace-element session
-  (primary NIST610, secondary NIST612) and EPMA analyses of the same spots.
+  (primary NIST610, secondary NIST612), an inclusion session (melt and zircon
+  inclusions in garnet and monazite) and EPMA analyses of the same spots, a
+  garnet profile and the glassy inclusions.
 
 ## Main functions
 
@@ -74,17 +76,29 @@ Each part also works on its own.
   through time, common-Pb (²⁰⁴Pb, ²⁰⁷Pb, ²⁰⁸Pb methods) and ²³⁰Th corrections.
 - Trace elements with internal standard (typed, per spot, or taken from the
   EPMA analysis of the same spot), detection limits, chondrite-normalised REE.
+- Inclusions (mineral, glassy or polyphase melt) with the host subtracted:
+  host reference element or two internal standards (after Halter et al. 2002),
+  known mass fraction, or sum of oxides; contents from EPMA by label or the
+  sample's mean; uncertainties, detection limits with the host as background,
+  warnings, assemblage means; presets for garnet, monazite, quartz, zircon,
+  plagioclase and apatite hosts.
 - Quality page: secondary reference materials against their accepted values.
 
 **EPMA**
 - Chemical ages from ThO₂, UO₂ and PbO with full uncertainty propagation.
 - Mineral formulae and end-members; minerals recognised automatically.
+- Garnet (formula on 12 O, end-members with all Fe²⁺ or Fe³⁺ by charge
+  balance) and melt/glass (anhydrous composition, H₂O by difference, A/CNK,
+  A/NK, norm), also from exports without Th, U and Pb; stage positions kept.
 - Several EPMA sessions per project, each with its own uncertainty estimate.
 
 **Combined results**
 - All results in one table, linked by label; editable groups, comments and sessions.
 - Chemical isochrons, weighted means, concordia and discordia (Wetherill and
   Tera–Wasserburg), age distributions, REE and composition plots.
+- Profiles across zoned grains (e.g. garnet): analyses labelled "<name> Line <n>"
+  against distance (from the stage positions, or a step), EPMA and laser together,
+  quantities on a left and a right axis.
 - Long-term logs of the reference materials (chemical and U–Pb).
 - Export of tables, IsoplotR input and all figures of a project in one go.
 
@@ -150,7 +164,7 @@ The helper scripts build an installed program: `sh macos/make_app.sh`
 (ChemChron.app), `windows\make_windows.bat` (ChemChron.exe with a desktop
 shortcut) and `sh linux/install.sh` (adds ChemChron to the applications menu).
 Releases are built by the workflow in `.github/workflows/release.yml` when a
-version tag (e.g. `v1.2.0`) is pushed.
+version tag (e.g. `v1.2.1`) is pushed.
 
 ## Citing ChemChron
 

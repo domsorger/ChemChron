@@ -28,6 +28,7 @@ pub enum Page {
     UpbMean,
     Ree,
     Composition,
+    Profiles,
     Compare,
     AgeDist,
     LongTerm,
@@ -45,6 +46,7 @@ impl Page {
             "upbmean" | "isotopic" => Page::UpbMean,
             "ree" => Page::Ree,
             "composition" => Page::Composition,
+            "profiles" | "profile" => Page::Profiles,
             "compare" | "ages" => Page::Compare,
             "distribution" | "kde" | "agedist" => Page::AgeDist,
             "longterm" | "long-term" => Page::LongTerm,
@@ -117,7 +119,27 @@ pub struct CombineState {
     pub comp_y: String,
     pub comp_z: String,
     pub comp_log: bool,
+    /// Ternary zoom: the lowest value of each corner's component (a smaller triangle).
+    pub comp_tern_zoom: Option<[f64; 3]>,
+    /// X–Y plot axes set by hand: x from, x to, y from, y to.
+    pub comp_xy_range: Option<[f64; 4]>,
     pub comp_view: View,
+    /// What the composition plot showed when its zoom was set.
+    pub comp_view_key: String,
+    /// Profiles: the line shown, quantities on the left and right axes, distances.
+    pub prof_name: String,
+    pub prof_left: Vec<String>,
+    pub prof_right: Vec<String>,
+    pub prof_opts: Option<chemchron_core::profile::ProfileOptions>,
+    /// Show every point, also those of other minerals and with a failed composition check.
+    pub prof_all_points: bool,
+    /// Colours chosen for the profile's quantities (else the default ones).
+    pub prof_colours: std::collections::BTreeMap<String, [u8; 3]>,
+    pub prof_view: View,
+    /// Profiles put together by hand, and the one shown (else a label profile).
+    pub prof_manual: Vec<chemchron_core::profile::ManualProfile>,
+    pub prof_manual_sel: Option<usize>,
+    pub prof_add_search: String,
     pub cmp_type: String,
     pub cmp_view: View,
     pub kde_view: View,
@@ -187,6 +209,7 @@ pub fn show(app: &mut ChemApp, ui: &mut Ui) {
     if !app.combine.init {
         init_defaults(&mut app.combine);
     }
+    crate::combine_plots::apply_colour_change(app, ui.ctx());
     frame_part(app, ui, "combine", nav_ui, |app, ui| match app.combine.page {
         Page::Data => page_data(app, ui),
         Page::Summary => page_summary(app, ui),
@@ -201,6 +224,7 @@ pub fn show(app: &mut ChemApp, ui: &mut Ui) {
         }
         Page::Ree => crate::combine_plots::page_ree(app, ui),
         Page::Composition => crate::combine_plots::page_composition(app, ui),
+        Page::Profiles => crate::combine_plots::page_profiles(app, ui),
         Page::Compare => crate::combine_plots::page_compare(app, ui),
         Page::AgeDist => crate::combine_plots::page_age_distribution(app, ui),
         Page::LongTerm => crate::longterm::page_long_term(app, ui),
@@ -222,6 +246,7 @@ fn nav_ui(app: &mut ChemApp, ui: &mut Ui) {
         (Page::Concordia, "Concordia", dot(upb), true),
         (Page::Ree, "REE diagram", dot(any), true),
         (Page::Composition, "Composition plots", dot(any), true),
+        (Page::Profiles, "Profiles", dot(!chemchron_core::profile::profile_names(&app.data.rows).is_empty()), true),
         (Page::Compare, "Chemical vs U–Pb", dot(upb && any), true),
         (Page::AgeDist, "Age distribution", dot(chem || upb), true),
         (Page::LongTerm, "Long-term logs", dot(!app.settings.long_term_log.is_empty() || !app.settings.upb_log.is_empty()), true),
@@ -312,7 +337,11 @@ pub fn apply_laser_minerals(app: &mut ChemApp) {
     let by_label: std::collections::HashMap<String, String> = s
         .selections
         .iter()
-        .map(|sel| (chemchron_core::trace::normalize_label(&crate::link::spot_label(&sel.label)), s.mineral_of(sel.group)))
+        .map(|sel| {
+            // a melt inclusion is melt, whatever its group's mineral
+            let mineral = sel.inclusion.as_ref().and_then(|i| i.mineral_name()).unwrap_or_else(|| s.mineral_of(sel.group));
+            (chemchron_core::trace::normalize_label(&crate::link::spot_label(&sel.label)), mineral)
+        })
         .collect();
     let mut changed = false;
     for r in app.data.rows.iter_mut() {
@@ -447,8 +476,18 @@ fn apply_pending(app: &mut ChemApp) {
             }
         }
         let mut new_te = 0;
-        if add {
-            for ri in &unmatched {
+        // inclusion analyses never have an EPMA analysis of their own: they always become rows
+        let inclusions: std::collections::HashMap<String, String> = app
+            .laser
+            .session
+            .selections
+            .iter()
+            .filter(|s| s.inclusion.is_some())
+            .map(|s| (chemchron_core::trace::normalize_label(&crate::link::spot_label(&s.label)), app.laser.session.group_of(s).map(|g| g.name.clone()).unwrap_or_default()))
+            .collect();
+        let n_incl = unmatched.iter().filter(|ri| inclusions.contains_key(&imp.records[**ri].key)).count();
+        {
+            for ri in unmatched.iter().filter(|ri| add || inclusions.contains_key(&imp.records[**ri].key)) {
                 let rec: &TraceRecord = &imp.records[*ri];
                 let label = crate::link::spot_label(&rec.label);
                 // a row just created from the U–Pb data of the same spot
@@ -464,8 +503,16 @@ fn apply_pending(app: &mut ChemApp) {
                 set(&mut base, "Row_ID", jstr(chemchron_core::processing::new_row_id()));
                 set(&mut base, "Is_Reference", serde_json::Value::Bool(false));
                 set(&mut base, "Reference", blank());
-                set(&mut base, "Flag", blank());
-                set(&mut base, "Comment", jstr("imported trace elements only (no EPMA data)"));
+                match inclusions.get(&rec.key) {
+                    Some(group) => {
+                        set(&mut base, "Flag", jstr(group));
+                        set(&mut base, "Comment", jstr("inclusion: host-subtracted laser contents"));
+                    }
+                    None => {
+                        set(&mut base, "Flag", blank());
+                        set(&mut base, "Comment", jstr("imported trace elements only (no EPMA data)"));
+                    }
+                }
                 set(&mut base, "Include_In_Average", serde_json::Value::Bool(true));
                 set(&mut base, "Mineral", jstr(&mineral_default));
                 set(&mut base, "No_EPMA", serde_json::Value::Bool(true));
@@ -486,7 +533,7 @@ fn apply_pending(app: &mut ChemApp) {
             imp.elements.join(", "),
             matched.len(),
             new_te,
-            if add { 0 } else { unmatched.len() }
+            if add { 0 } else { unmatched.len() - n_incl }
         ));
     }
     let _ = n_new;
@@ -501,7 +548,7 @@ fn page_link(app: &mut ChemApp, ui: &mut Ui) {
     let t = app.theme();
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("Import laser results from files");
-        ui.label(RichText::new("Laser U–Pb ratios (2SE(prop)) and trace elements are attached to EPMA analyses with the same label (case, spaces and leading zeros of the last number ignored). Spots without an EPMA analysis can be added as rows of their own — as reference materials when their label carries a reference code or one of its alternative codes (Settings > Reference materials).").color(t.dim).size(12.0));
+        chemchron_laser::theme::info(ui, &t, "Laser U–Pb ratios (2SE(prop)) and trace elements are attached to EPMA analyses with the same label (case, spaces and leading zeros of the last number ignored). Spots without an EPMA analysis can be added as rows of their own — as reference materials when their label carries a reference code or one of its alternative codes (Settings > Reference materials).");
         ui.add_space(6.0);
         section(ui, &t, "From the Laser part", |ui| {
             let n_upb = app.laser.red.selections.iter().filter(|s| s.upb.is_some()).count();
@@ -519,7 +566,7 @@ fn page_link(app: &mut ChemApp, ui: &mut Ui) {
                         load_file(app, p, true);
                     }
                 }
-                if ui.button("Trace elements (ppm table)…").clicked() {
+                if ui.button("Trace elements (µg/g table)…").clicked() {
                     if let Some(p) = rfd::FileDialog::new().add_filter("Tables", &["csv", "txt", "xlsx", "xlsm", "ods"]).pick_file() {
                         load_file(app, p, false);
                     }
@@ -583,8 +630,8 @@ fn file_setup(app: &mut ChemApp, ui: &mut Ui) {
                 });
             } else {
                 ui.label("Unit when not in the header");
-                for u in ["ppm", "ppb", "wt%"] {
-                    if ui.selectable_value(&mut f.unit, u.to_string(), u).clicked() {
+                for (u, shown) in [("ppm", "µg/g"), ("ppb", "ng/g"), ("wt%", "wt%")] {
+                    if ui.selectable_value(&mut f.unit, u.to_string(), shown).clicked() {
                         replan = true;
                     }
                 }
@@ -666,7 +713,7 @@ fn pending_section(app: &mut ChemApp, ui: &mut Ui) {
         ui.checkbox(&mut c.add_unmatched, "Add spots without EPMA analysis as new rows");
         ui.label("as");
         egui::ComboBox::from_id_salt("newmin").selected_text(c.new_mineral.clone()).show_ui(ui, |ui| {
-            for m in MINERAL_NAMES {
+            for m in MINERAL_NAMES.iter().chain(chemchron_core::constants::COMPOSITION_PHASES.iter()).copied() {
                 ui.selectable_value(&mut c.new_mineral, m.to_string(), m);
             }
         });
@@ -733,7 +780,7 @@ fn page_data(app: &mut ChemApp, ui: &mut Ui) {
     });
     if app.data.rows.is_empty() && app.combine.data_tab != DataTab::Import {
         ui.add_space(8.0);
-        ui.label(RichText::new("No analyses yet. Import EPMA data in the EPMA part, send laser results from LA-ICP-MS > Export (Send to Combined results), or import laser results from files (tab above).").color(t.dim));
+        chemchron_laser::theme::info(ui, &t, "No analyses yet. Import EPMA data in the EPMA part, send laser results from LA-ICP-MS > Export (Send to Combined results), or import laser results from files (tab above).");
         return;
     }
     let composition = match app.combine.data_tab {
@@ -747,7 +794,9 @@ fn page_data(app: &mut ChemApp, ui: &mut Ui) {
     let refs_view = app.combine.show_refs;
     let cols = if composition { columns::mineral_columns(&app.data.active, &app.data.trace, refs_view) } else { columns::age_columns(refs_view, true) };
     let cols: Vec<String> = if app.settings.show_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")).collect() };
+    let cols: Vec<String> = if app.settings.show_te_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_ppm") && !c.ends_with("_LOD_ppm")).collect() };
     let subset: Vec<usize> = app.data.rows.iter().enumerate().filter(|(_, r)| truthy(r, "Is_Reference") == refs_view).map(|(i, _)| i).collect();
+    let cols = columns::keep_for_minerals(cols, subset.iter().map(|i| &app.data.rows[*i]));
     {
         let st = data_table(app, composition, refs_view);
         st.block_of = Some(if composition { columns::mineral_block } else { columns::geochronology_block });
@@ -922,7 +971,7 @@ fn page_summary(app: &mut ChemApp, ui: &mut Ui) {
             app.save_settings();
         }
     });
-    ui.label(RichText::new("Chemical columns use analyses included in averages (PbO below d.l. left out); U–Pb columns use each laser spot once, without discordant or imprecise spots. Weighted-mean 2σ include the systematic term.").color(t.dim).size(12.0));
+    chemchron_laser::theme::info(ui, &t, "Chemical columns use analyses included in averages (PbO below d.l. left out); U–Pb columns use each laser spot once, without discordant or imprecise spots. Weighted-mean 2σ include the systematic term.");
     let flag_colors = app.group_colors();
     let dp = app.settings.decimals;
     let look = Look { t: &t, dp: &dp, flag_colors: &flag_colors, show_bdl_values: true };
@@ -958,7 +1007,7 @@ fn page_summary(app: &mut ChemApp, ui: &mut Ui) {
 
 fn page_summary_composition(app: &mut ChemApp, ui: &mut Ui) {
     let t = app.theme();
-    ui.label(RichText::new("Mean oxide (wt%, EPMA) and element (ppm, laser or imported) contents of each group; analyses left out of averages and values below the detection limit don't count.").color(t.dim).size(12.0));
+    chemchron_laser::theme::info(ui, &t, "Mean oxide (wt%, EPMA) and element (µg/g, laser or imported) contents of each group; analyses left out of averages and values below the detection limit don't count.");
     let flag_colors = app.group_colors();
     let dp = app.settings.decimals;
     let look = Look { t: &t, dp: &dp, flag_colors: &flag_colors, show_bdl_values: true };

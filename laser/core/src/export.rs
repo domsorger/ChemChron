@@ -105,7 +105,7 @@ pub fn results_table(session: &Session, red: &Reduction) -> Table {
         });
     for &c in &te_channels {
         let name = &session.inputs.channels[c].name;
-        for suffix in ["ppm", "Int2SE", "Prop2s", "RMInc2s", "LOD", "n", "outliers"] {
+        for suffix in ["µg/g", "Int2SE", "Prop2s", "RMInc2s", "LOD", "n", "outliers"] {
             headers.push(format!("{name} {suffix}"));
         }
     }
@@ -178,7 +178,7 @@ pub fn results_table(session: &Session, red: &Reduction) -> Table {
         for &c in &te_channels {
             match r.te.get(c).and_then(|v| v.as_ref()) {
                 Some(v) if v.below_lod => row.extend([
-                    Cell::Text("< LOD".to_string()),
+                    Cell::Text("b.d.l.".to_string()),
                     Cell::Empty,
                     Cell::Empty,
                     Cell::Empty,
@@ -196,6 +196,133 @@ pub fn results_table(session: &Session, red: &Reduction) -> Table {
         rows.push(row);
     }
     Table { headers, rows }
+}
+
+/// Host-subtracted contents of every inclusion analysis: one row per
+/// inclusion, per element content, 2s (analytical), 2s with the calibration
+/// scatter, detection limit and the host's share of the signal. Values below
+/// the detection limit are given as "b.d.l.".
+pub fn inclusion_table(session: &Session, red: &Reduction) -> Option<Table> {
+    let rows_in: Vec<(&Selection, &crate::drs::SelResult)> = session.selections.iter().zip(&red.selections).filter(|(s, _)| s.inclusion.is_some()).collect();
+    if rows_in.is_empty() {
+        return None;
+    }
+    // channels in session order that any inclusion has
+    let mut channels: Vec<usize> = Vec::new();
+    for (_, r) in &rows_in {
+        if let Some(Ok(res)) = &r.inclusion {
+            for v in &res.values {
+                if !channels.contains(&v.channel) {
+                    channels.push(v.channel);
+                }
+            }
+        }
+    }
+    channels.sort_unstable();
+    let mut headers: Vec<String> = [
+        "Inclusion", "Group", "Kind", "Host mineral", "Host spot", "Assemblage", "Method", "Host reference",
+        "Internal standard / scale", "Host standard", "Mass fraction x", "Host amount R", "Status",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    for &c in &channels {
+        let name = &session.inputs.channels[c].name;
+        for suffix in ["µg/g", "2s", "2s with excess", "LOD", "host share"] {
+            headers.push(format!("{name} {suffix}"));
+        }
+    }
+    let mut rows = Vec::new();
+    for (s, r) in rows_in {
+        let Some(setup) = &s.inclusion else { continue };
+        let host_label = setup.host_selection.and_then(|id| session.selections.iter().find(|x| x.id == id)).map(|x| x.label.clone()).unwrap_or_default();
+        let reference = match &setup.host_amount {
+            HostAmountSetup::Reference(c) => format!("{} ({} µg/g in the inclusion)", c.channel, c.ppm),
+            HostAmountSetup::KnownX { x, sd } => format!("known x = {x} ± {sd}"),
+        };
+        let scale = match &setup.scale {
+            InclusionScale::InternalStandard(c) => format!("{} = {} ± {} µg/g", c.channel, c.ppm, c.sd),
+            InclusionScale::OxideSum { total_wt, sd_wt, left_out } => format!("sum of oxides {total_wt} ± {sd_wt} wt% (without {})", left_out.join(", ")),
+        };
+        let host_std = setup.host_standard.as_ref().map(|c| format!("{} = {} µg/g", c.channel, c.ppm)).unwrap_or_default();
+        let mut row = vec![
+            Cell::Text(s.label.clone()),
+            Cell::Text(session.group_of(s).map(|g| g.name.clone()).unwrap_or_default()),
+            Cell::Text(setup.kind.label().to_string()),
+            Cell::Text(setup.host_mineral.clone()),
+            Cell::Text(host_label),
+            Cell::Text(setup.assemblage.clone()),
+            Cell::Text(match setup.method {
+                InclusionMethod::HostInterval => "host interval",
+                InclusionMethod::SweepFit => "sweep fit",
+            }
+            .to_string()),
+            Cell::Text(reference),
+            Cell::Text(scale),
+            Cell::Text(host_std),
+        ];
+        match &r.inclusion {
+            Some(Ok(res)) => {
+                row.push(res.x.map_or(Cell::Empty, num));
+                row.push(num(res.r_host));
+                row.push(Cell::Text(if res.warnings.is_empty() { "ok".to_string() } else { res.warnings.join(" ") }));
+                for &c in &channels {
+                    match res.values.iter().find(|v| v.channel == c) {
+                        Some(v) if v.below_lod => row.extend([Cell::Text("b.d.l.".into()), Cell::Empty, Cell::Empty, num(v.lod), num(v.host_share)]),
+                        Some(v) => row.extend([num(v.ppm), num(v.unc2s), num(v.unc2s_excess), num(v.lod), num(v.host_share)]),
+                        None => row.extend(std::iter::repeat_n(Cell::Empty, 5)),
+                    }
+                }
+            }
+            Some(Err(e)) => {
+                row.extend([Cell::Empty, Cell::Empty, Cell::Text(format!("not calculated: {e}"))]);
+                row.extend(std::iter::repeat_n(Cell::Empty, 5 * channels.len()));
+            }
+            None => {
+                row.extend([Cell::Empty, Cell::Empty, Cell::Text("not calculated (trace elements off, or left out)".into())]);
+                row.extend(std::iter::repeat_n(Cell::Empty, 5 * channels.len()));
+            }
+        }
+        rows.push(row);
+    }
+    // assemblage means: mean, SD between inclusions and number, per element
+    let mut names: Vec<String> = session.selections.iter().filter_map(|s| s.inclusion.as_ref()).map(|i| i.assemblage.clone()).filter(|a| !a.is_empty()).collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        let res: Vec<&crate::drs::inclusion::InclusionResult> = session
+            .selections
+            .iter()
+            .zip(&red.selections)
+            .filter(|(s, _)| s.inclusion.as_ref().is_some_and(|i| i.assemblage == name))
+            .filter_map(|(_, r)| r.inclusion.as_ref().and_then(|x| x.as_ref().ok()))
+            .collect();
+        if res.is_empty() {
+            continue;
+        }
+        let mut row = vec![Cell::Text(format!("Mean of assemblage {name}")), Cell::Empty, Cell::Empty, Cell::Empty, Cell::Empty, Cell::Text(name.clone())];
+        row.extend(std::iter::repeat_n(Cell::Empty, 6));
+        row.push(Cell::Text(format!("{} inclusions; 2s column: SD between inclusions; LOD column: number used", res.len())));
+        for &c in &channels {
+            match crate::drs::inclusion::assemblage_mean(&res, c) {
+                Some((m, sd, n)) => row.extend([num(m), num(sd), Cell::Empty, Cell::Num(n as f64), Cell::Empty]),
+                None => row.extend([Cell::Text("b.d.l.".into()), Cell::Empty, Cell::Empty, Cell::Num(0.0), Cell::Empty]),
+            }
+        }
+        rows.push(row);
+    }
+    Some(Table { headers, rows })
+}
+
+/// The inclusion table as CSV text.
+pub fn inclusion_csv(session: &Session, red: &Reduction) -> Option<String> {
+    let t = inclusion_table(session, red)?;
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", t.headers.iter().map(|h| Cell::Text(h.clone()).csv()).collect::<Vec<_>>().join(","));
+    for row in &t.rows {
+        let _ = writeln!(out, "{}", row.iter().map(Cell::csv).collect::<Vec<_>>().join(","));
+    }
+    Some(out)
 }
 
 fn median_of<'a>(values: impl Iterator<Item = &'a f64>) -> f64 {
@@ -274,7 +401,11 @@ pub fn metadata_rows(session: &Session, red: &Reduction) -> Vec<(String, String)
         push("Trace elements: limit of detection", s.te.lod.label().to_string());
         push(
             "Trace elements: dwell per channel (s)",
-            format!("{:.5}{}", te.dwell_s, if te.dwell_estimated { " (estimated as sweep time / channels)" } else { "" }),
+            if te.dwells.iter().any(|d| (*d - te.dwell_s).abs() > 1e-12) {
+                session.inputs.channels.iter().zip(&te.dwells).map(|(c, d)| format!("{} {:.5}", c.name, d)).collect::<Vec<_>>().join(", ")
+            } else {
+                format!("{:.5}{}", te.dwell_s, if te.dwell_estimated { " (estimated as sweep time / channels)" } else { "" })
+            },
         );
     }
     if let Some(u) = &red.upb {
@@ -354,7 +485,14 @@ pub fn write_results_csv(session: &Session, red: &Reduction, path: &Path) -> Res
     for row in &t.rows {
         let _ = writeln!(out, "{}", row.iter().map(Cell::csv).collect::<Vec<_>>().join(","));
     }
-    std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+    // inclusions in a file of their own beside it
+    if let Some(text) = inclusion_csv(session, red) {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "results".into());
+        let other = path.with_file_name(format!("{stem}_inclusions.csv"));
+        std::fs::write(&other, text).map_err(|e| format!("{}: {e}", other.display()))?;
+    }
+    Ok(())
 }
 
 /// One Excel workbook: metadata, results, reference-material checks, group summaries.
@@ -377,6 +515,26 @@ pub fn write_xlsx(session: &Session, red: &Reduction, path: &Path) -> Result<(),
     {
         let t = results_table(session, red);
         let sheet = book.add_worksheet().set_name("Results").map_err(err)?;
+        for (c, h) in t.headers.iter().enumerate() {
+            sheet.write_string_with_format(0, c as u16, h, &bold).map_err(err)?;
+        }
+        for (r, row) in t.rows.iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                match cell {
+                    Cell::Text(s) => {
+                        sheet.write_string(r as u32 + 1, c as u16, s).map_err(err)?;
+                    }
+                    Cell::Num(v) => {
+                        sheet.write_number(r as u32 + 1, c as u16, *v).map_err(err)?;
+                    }
+                    Cell::Empty => {}
+                }
+            }
+        }
+        sheet.set_freeze_panes(1, 1).map_err(err)?;
+    }
+    if let Some(t) = inclusion_table(session, red) {
+        let sheet = book.add_worksheet().set_name("Inclusions").map_err(err)?;
         for (c, h) in t.headers.iter().enumerate() {
             sheet.write_string_with_format(0, c as u16, h, &bold).map_err(err)?;
         }

@@ -565,6 +565,16 @@ impl ChemApp {
             self.laser.request_demo = false;
             crate::demo::load(self);
         }
+        // the laser pages use the display decimals when they are to be fixed
+        {
+            use std::sync::atomic::Ordering;
+            let dp = &self.settings.decimals;
+            let fixed = |d: usize| if dp.laser_fixed { d } else { usize::MAX };
+            let slots = &chemchron_laser::theme::FIXED_DECIMALS;
+            slots[0].store(fixed(dp.age), Ordering::Relaxed);
+            slots[1].store(fixed(dp.ratio), Ordering::Relaxed);
+            slots[2].store(fixed(dp.conc), Ordering::Relaxed);
+        }
         if self.laser.request_push {
             self.laser.request_push = false;
             crate::combine::link_laser_now(self);
@@ -575,6 +585,11 @@ impl ChemApp {
         if self.laser.request_is_from_epma {
             self.laser.request_is_from_epma = false;
             let (m, problem) = crate::link::internal_standard_from_epma(self);
+            self.laser.say(m, problem);
+        }
+        if self.laser.request_inclusions_from_epma {
+            self.laser.request_inclusions_from_epma = false;
+            let (m, problem) = crate::link::inclusions_from_epma(self);
             self.laser.say(m, problem);
         }
         let t = self.theme();
@@ -960,7 +975,7 @@ impl ChemApp {
                 };
                 ui.label(RichText::new(what).strong());
                 if laser_apart {
-                    ui.label(RichText::new("The laser session isn't kept in the project (Project menu), so it is saved as its own file.").color(t.dim));
+                    chemchron_laser::theme::info(ui, &t, "The laser session isn't kept in the project (Project menu), so it is saved as its own file.");
                 }
                 ui.label(RichText::new("Your raw data files are safe either way. Changes since the last save would be lost.").color(t.dim));
                 ui.add_space(8.0);

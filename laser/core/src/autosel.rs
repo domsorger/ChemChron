@@ -166,6 +166,7 @@ pub fn from_log(session: &mut Session, opts: &AutoOptions) -> usize {
             x: spot.x.is_finite().then_some(spot.x),
             y: spot.y.is_finite().then_some(spot.y),
             spot_size: spot.spot_size.is_finite().then_some(spot.spot_size),
+            inclusion: None,
         });
         count += 1;
     }
@@ -217,6 +218,7 @@ fn new_baseline(id: u64, group: u64, start: f64, end: f64, source: SelectionSour
         x: None,
         y: None,
         spot_size: None,
+        inclusion: None,
     }
 }
 
@@ -358,6 +360,7 @@ pub fn from_signal(session: &mut Session, opts: &AutoOptions) -> usize {
             x: None,
             y: None,
             spot_size: None,
+            inclusion: None,
         });
         count += 1;
         let a = match last_end_time {

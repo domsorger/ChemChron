@@ -72,6 +72,12 @@ impl Colors<'_> {
     pub fn legend(&self) -> Vec<(String, Color32)> {
         self.order.iter().enumerate().map(|(i, g)| (if g.is_empty() { "(no group)".into() } else { g.clone() }, group_color(g, self.flags, i))).collect()
     }
+
+    /// The legend of the groups that have points in the figure.
+    pub fn legend_of(&self, f: &Figure) -> Vec<(String, Color32)> {
+        let used: Vec<Color32> = f.items.iter().filter_map(|i| if let Item::Marker { color, id: Some(_), .. } = i { Some(*color) } else { None }).collect();
+        self.legend().into_iter().filter(|(_, c)| used.contains(c)).collect()
+    }
 }
 
 fn ellipse_poly(x: f64, hx: f64, y: f64, hy: f64) -> Vec<(f64, f64)> {
@@ -257,7 +263,7 @@ pub fn concordia(
             if wetherill { concordia::wetherill_point(t, l8, l5) } else { concordia::tw_point(t, l8, l5) }
         })
         .collect();
-    f.line(curve, curve_color, 1.4);
+    f.line(curve, curve_color, 1.8);
     // age ticks
     let span_ma = (tb - ta) / 1e6;
     let step = [10.0, 20.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0].into_iter().find(|s| span_ma / s <= 10.0).unwrap_or(1000.0);
@@ -265,7 +271,7 @@ pub fn concordia(
     while t * 1e6 <= tb {
         let p = if wetherill { concordia::wetherill_point(t * 1e6, l8, l5) } else { concordia::tw_point(t * 1e6, l8, l5) };
         f.items.push(Item::Marker { x: p.0, y: p.1, color: curve_color, size: 2.5, hollow: false, id: None, hover: vec![format!("{t:.0} Ma")] });
-        f.items.push(Item::Text { x: p.0, y: p.1, text: format!("  {t:.0}"), color: curve_color, size: 10.0, bold: false, align: egui::Align::Min });
+        f.items.push(Item::Text { x: p.0, y: p.1, text: format!("  {t:.0}"), color: curve_color, size: 11.5, bold: true, align: egui::Align::Min });
         t += step;
     }
     if let Some(ca) = ca {
@@ -328,14 +334,65 @@ fn tern(_a: f64, b: f64, c: f64) -> (f64, f64) {
 
 /// Ternary plot from three fractions per row (normalised): the triangle,
 /// bold corner labels, markers with dark edges.
-pub fn ternary(rows: &[&Row], fields: [&str; 3], labels: [&str; 3], title: &str, colors: &Colors, frame: Color32) -> (Figure, usize) {
+/// The lowest share of each component over the rows, with a margin: the
+/// smallest triangle that holds them all (for zooming into a corner).
+pub fn ternary_fit(rows: &[&Row], fields: [&str; 3]) -> Option<[f64; 3]> {
+    let mut lo = [f64::INFINITY; 3];
+    for r in rows {
+        let v: Vec<Option<f64>> = fields.iter().map(|k| num(r, k)).collect();
+        let (Some(a), Some(b), Some(c)) = (v[0], v[1], v[2]) else { continue };
+        let s = a + b + c;
+        if s <= 0.0 || a < 0.0 || b < 0.0 || c < 0.0 {
+            continue;
+        }
+        for (k, x) in [a / s, b / s, c / s].iter().enumerate() {
+            lo[k] = lo[k].min(*x);
+        }
+    }
+    if !lo.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let span = 1.0 - lo.iter().sum::<f64>();
+    let margin = (0.12 * span).max(0.01);
+    Some(lo.map(|x| (x - margin).max(0.0)))
+}
+
+/// Ternary diagram; `zoom` gives the lowest value of each component, so a
+/// smaller triangle (a corner of the whole one) fills the plot.
+pub fn ternary(rows: &[&Row], fields: [&str; 3], labels: [&str; 3], title: &str, colors: &Colors, frame: Color32, zoom: Option<[f64; 3]>) -> (Figure, usize) {
     let mut f = Figure::new(title, "", "");
     f.bare = true;
+    let lo = zoom.filter(|z| z.iter().all(|x| *x >= 0.0) && z.iter().sum::<f64>() < 0.999).unwrap_or([0.0; 3]);
+    let span = 1.0 - lo.iter().sum::<f64>();
+    let zoomed = lo.iter().any(|x| *x > 0.0);
     f.line(vec![(0.0, 0.0), (1.0, 0.0), (0.5, SQ3), (0.0, 0.0)], frame, 1.6);
+    // grid: lines of constant value of each component, with the values at the ends
+    {
+        let grid = Color32::from_rgba_unmultiplied(frame.r(), frame.g(), frame.b(), 70);
+        let values = Color32::from_rgba_unmultiplied(frame.r(), frame.g(), frame.b(), 210);
+        for k in 1..4 {
+            let q = k as f64 / 4.0;
+            for comp in 0..3 {
+                let at = |u: f64| -> (f64, f64) {
+                    // component comp at q, the other two share the rest
+                    let mut p = [0.0; 3];
+                    p[comp] = q;
+                    p[(comp + 1) % 3] = (1.0 - q) * u;
+                    p[(comp + 2) % 3] = (1.0 - q) * (1.0 - u);
+                    tern(p[0], p[1], p[2])
+                };
+                f.dashed(vec![at(0.0), at(1.0)], grid, 0.8);
+                let (x, y) = at(1.0);
+                let value = lo[comp] + q * span;
+                f.items.push(Item::Text { x, y, text: format!("{value:.3}"), color: values, size: 11.0, bold: false, align: egui::Align::Center });
+            }
+        }
+    }
     let label = |x: f64, y: f64, t: &str, align: egui::Align| Item::Text { x, y, text: t.into(), color: frame, size: 14.0, bold: true, align };
-    f.items.push(label(-0.02, -0.08, labels[0], egui::Align::Max));
-    f.items.push(label(1.02, -0.08, labels[1], egui::Align::Min));
-    f.items.push(label(0.5, SQ3 + 0.07, labels[2], egui::Align::Center));
+    let corner = |k: usize| if zoomed { format!("{} {:.3}", labels[k], lo[k] + span) } else { labels[k].to_string() };
+    f.items.push(label(-0.02, -0.08, &corner(0), egui::Align::Max));
+    f.items.push(label(1.02, -0.08, &corner(1), egui::Align::Min));
+    f.items.push(label(0.5, SQ3 + 0.07, &corner(2), egui::Align::Center));
     let mut n = 0;
     for (i, r) in rows.iter().enumerate() {
         let v: Vec<Option<f64>> = fields.iter().map(|k| num(r, k)).collect();
@@ -344,7 +401,12 @@ pub fn ternary(rows: &[&Row], fields: [&str; 3], labels: [&str; 3], title: &str,
         if s <= 0.0 || a < 0.0 || b < 0.0 || c < 0.0 {
             continue;
         }
-        let (x, y) = tern(a / s, b / s, c / s);
+        let p = [(a / s - lo[0]) / span, (b / s - lo[1]) / span, (c / s - lo[2]) / span];
+        if p.iter().any(|x| *x < -1e-9) {
+            // outside the zoomed triangle
+            continue;
+        }
+        let (x, y) = tern(p[0], p[1], p[2]);
         f.items.push(Item::Marker {
             x,
             y,
@@ -358,7 +420,7 @@ pub fn ternary(rows: &[&Row], fields: [&str; 3], labels: [&str; 3], title: &str,
     }
     f.x = (-0.25, 1.25);
     f.y = (-0.16, SQ3 + 0.14);
-    f.legend = colors.legend();
+    f.legend = colors.legend_of(&f);
     (f, n)
 }
 
@@ -374,14 +436,16 @@ pub fn exchange_vector(rows: &[&Row], title: &str, colors: &Colors) -> (Figure, 
     f.fit(0.1);
     f.dashed(vec![(0.0, 2.0), (2.0, 0.0)], Color32::from_rgb(179, 88, 6), 1.3);
     f.dashed(vec![(0.0, 2.0), (0.5, 1.0)], Color32::from_rgb(27, 120, 55), 1.3);
-    let mut leg = colors.legend();
+    let mut leg = colors.legend_of(&f);
     leg.push(("100 % Ht line".into(), Color32::from_rgb(179, 88, 6)));
     leg.push(("100 % Cher line".into(), Color32::from_rgb(27, 120, 55)));
     f.legend = leg;
     (f, n)
 }
 
-pub fn binary(rows: &[&Row], xf: &str, yf: &str, xl: &str, yl: &str, title: &str, colors: &Colors, log_y: bool) -> (Figure, usize) {
+/// X–Y plot; `range` sets the axes (x from, x to, y from, y to), else they fit the data.
+#[allow(clippy::too_many_arguments)]
+pub fn binary(rows: &[&Row], xf: &str, yf: &str, xl: &str, yl: &str, title: &str, colors: &Colors, log_y: bool, range: Option<[f64; 4]>) -> (Figure, usize) {
     let mut f = Figure::new(title, xl, yl);
     f.log_y = log_y;
     let mut n = 0;
@@ -395,7 +459,11 @@ pub fn binary(rows: &[&Row], xf: &str, yf: &str, xl: &str, yl: &str, title: &str
         }
     }
     f.fit(0.06);
-    f.legend = colors.legend();
+    if let Some([x0, x1, y0, y1]) = range.filter(|r| r[1] > r[0] && r[3] > r[2] && (!log_y || r[2] > 0.0)) {
+        f.x = (x0, x1);
+        f.y = (y0, y1);
+    }
+    f.legend = colors.legend_of(&f);
     (f, n)
 }
 
@@ -601,6 +669,38 @@ pub fn long_term_plot(points: &[LogPoint], title: &str, colors: &BTreeMap<String
 
 #[cfg(test)]
 mod kde_tests {
+
+    #[test]
+    fn a_zoomed_ternary_holds_every_analysis_in_its_corner() {
+        use chemchron_core::row::{jnum, set, Row};
+        // garnets: almandine-rich, all in one corner of Alm–Prp–Grs
+        let rows: Vec<Row> = (0..12)
+            .map(|k| {
+                let mut r = Row::new();
+                let t = k as f64 / 11.0;
+                set(&mut r, "X_alm", jnum(0.66 + 0.12 * t));
+                set(&mut r, "X_prp", jnum(0.24 - 0.10 * t));
+                set(&mut r, "X_grs", jnum(0.10 - 0.02 * t));
+                r
+            })
+            .collect();
+        let refs: Vec<&Row> = rows.iter().collect();
+        let flags = BTreeMap::new();
+        let colors = Colors::for_rows(&flags, &refs);
+        let fields = ["X_alm", "X_prp", "X_grs"];
+        let zoom = super::ternary_fit(&refs, fields).expect("a fit");
+        assert!(zoom[0] > 0.5 && zoom.iter().sum::<f64>() < 1.0, "{zoom:?}");
+        let (whole, n_whole) = super::ternary(&refs, fields, ["Alm", "Prp", "Grs"], "t", &colors, Color32::GRAY, None);
+        let (zoomed, n_zoomed) = super::ternary(&refs, fields, ["Alm", "Prp", "Grs"], "t", &colors, Color32::GRAY, Some(zoom));
+        assert_eq!((n_whole, n_zoomed), (12, 12), "nothing falls outside the zoomed triangle");
+        // the analyses spread over far more of the plot
+        let spread = |f: &Figure| {
+            let xs: Vec<f64> = f.items.iter().filter_map(|i| if let Item::Marker { x, .. } = i { Some(*x) } else { None }).collect();
+            xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max) - xs.iter().cloned().fold(f64::INFINITY, f64::min)
+        };
+        assert!(spread(&zoomed) > 3.0 * spread(&whole), "{} vs {}", spread(&zoomed), spread(&whole));
+    }
+
     use super::*;
 
     #[test]
@@ -617,4 +717,118 @@ mod kde_tests {
         assert!(at(1200.0) < 0.02 * peak, "the gap between the groups stays empty: {} vs {peak}", at(1200.0));
         assert!(at(610.0) > 0.3 * peak && at(1850.0) > 0.3 * peak);
     }
+}
+
+/// Colours of the quantities of a profile.
+pub const PROFILE_COLOURS: [Color32; 8] = [
+    Color32::from_rgb(31, 119, 180),
+    Color32::from_rgb(214, 39, 40),
+    Color32::from_rgb(44, 160, 44),
+    Color32::from_rgb(148, 103, 189),
+    Color32::from_rgb(255, 127, 14),
+    Color32::from_rgb(23, 190, 207),
+    Color32::from_rgb(140, 86, 75),
+    Color32::from_rgb(188, 189, 34),
+];
+
+/// The usual colours of the garnet end-members: almandine red, pyrope green,
+/// grossular blue, spessartine yellow (others from the list).
+pub fn default_profile_colour(field: &str) -> Option<Color32> {
+    Some(match field {
+        "X_alm" => Color32::from_rgb(214, 39, 40),
+        "X_prp" => Color32::from_rgb(44, 160, 44),
+        "X_grs" => Color32::from_rgb(31, 119, 180),
+        "X_sps" => Color32::from_rgb(230, 180, 0),
+        "X_adr" => Color32::from_rgb(148, 103, 189),
+        "X_uv" => Color32::from_rgb(23, 190, 207),
+        _ => return None,
+    })
+}
+
+/// "Nice" tick values over a range.
+fn nice_ticks(lo: f64, hi: f64, n: usize) -> Vec<f64> {
+    if !(hi > lo) {
+        return Vec::new();
+    }
+    let raw = (hi - lo) / n as f64;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
+    let mut v = Vec::new();
+    let mut t = (lo / step).ceil() * step;
+    while t <= hi + 1e-9 * step {
+        v.push(t);
+        t += step;
+    }
+    v
+}
+
+/// A profile: quantities against distance along the line. Left-axis
+/// quantities are drawn with full lines; right-axis ones (e.g. low contents
+/// next to high ones) with dashed lines, scaled onto the plot, their axis
+/// values written along the right edge in their colour. Laser spots without
+/// EPMA analysis are open symbols.
+pub fn profile(rows: &[Row], pts: &[chemchron_core::profile::ProfilePoint], left: &[(String, String)], right: &[(String, String)], title: &str, colours: &BTreeMap<String, [u8; 3]>) -> Figure {
+    let colour_of = |field: &str, k: usize| colours.get(field).map_or_else(|| default_profile_colour(field).unwrap_or(PROFILE_COLOURS[k % PROFILE_COLOURS.len()]), |c| Color32::from_rgb(c[0], c[1], c[2]));
+    let left_label = if left.len() == 1 { left[0].1.clone() } else { left.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join(", ") };
+    let mut f = Figure::new(title, "Distance (µm)", &left_label);
+    let series = |field: &str| -> Vec<(f64, f64, usize, bool)> {
+        pts.iter().filter_map(|p| num(&rows[p.row], field).filter(|v| v.is_finite()).map(|v| (p.distance_um, v, p.row, p.laser_only))).collect()
+    };
+    let mut legend = Vec::new();
+    let mut k = 0;
+    for (field, label) in left {
+        let c = colour_of(field, k);
+        k += 1;
+        let s = series(field);
+        f.line(s.iter().filter(|x| !x.3).map(|x| (x.0, x.1)).collect(), c, 1.3);
+        for (d, v, r, laser) in &s {
+            f.items.push(Item::Marker { x: *d, y: *v, color: c, size: 3.5, hollow: *laser, id: None, hover: vec![text(&rows[*r], "Label"), format!("{d:.1} µm"), format!("{label} {}", fmt5(*v))] });
+        }
+        legend.push((label.clone(), c));
+    }
+    f.fit(0.06);
+    if right.is_empty() {
+        f.legend = legend;
+        f.legend_kind = crate::figure::LegendKind::Line;
+        return f;
+    }
+    // the right axis: its range mapped onto the left one
+    let all: Vec<f64> = right.iter().flat_map(|(field, _)| series(field).into_iter().map(|x| x.1)).collect();
+    let (r0, r1) = {
+        let lo = all.iter().cloned().fold(f64::INFINITY, f64::min);
+        let hi = all.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        if lo.is_finite() { crate::figure::pad_range(lo, hi, 0.06) } else { (0.0, 1.0) }
+    };
+    let (y0, y1) = if left.is_empty() { (r0, r1) } else { f.y };
+    let map = |v: f64| y0 + (v - r0) / (r1 - r0) * (y1 - y0);
+    let mut right_names = Vec::new();
+    for (field, label) in right {
+        let c = colour_of(field, k);
+        k += 1;
+        let s = series(field);
+        f.dashed(s.iter().filter(|x| !x.3).map(|x| (x.0, map(x.1))).collect(), c, 1.3);
+        for (d, v, r, laser) in &s {
+            f.items.push(Item::Marker { x: *d, y: map(*v), color: c, size: 3.5, hollow: *laser, id: None, hover: vec![text(&rows[*r], "Label"), format!("{d:.1} µm"), format!("{label} {} (right axis)", fmt5(*v))] });
+        }
+        legend.push((format!("{label} (right axis)"), c));
+        right_names.push(label.clone());
+    }
+    if left.is_empty() {
+        f.fit(0.06);
+        f.y_label = right_names.join(", ");
+    } else {
+        f.y = (y0, y1);
+        // right axis values along the right edge
+        let colour = Color32::from_rgb(128, 128, 128);
+        let ticks = nice_ticks(r0, r1, 5);
+        let step = if ticks.len() > 1 { ticks[1] - ticks[0] } else { 1.0 };
+        let decimals = (-step.log10().floor()).max(0.0) as usize;
+        for t in ticks {
+            f.items.push(Item::Text { x: f.x.1, y: map(t), text: format!("{t:.decimals$} –"), color: colour, size: 10.5, bold: false, align: egui::Align::Max });
+        }
+        f.notes.push(format!("Right axis (dashed): {}", right_names.join(", ")));
+    }
+    f.legend = legend;
+    f.legend_kind = crate::figure::LegendKind::Line;
+    f
 }

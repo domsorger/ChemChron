@@ -56,7 +56,7 @@ impl Default for ElementsState {
 impl TraceApp {
     fn quantity_name(&self, q: Quantity) -> String {
         match q {
-            Quantity::Ppm(c) => format!("{} (ppm)", self.session.inputs.channels[c].name),
+            Quantity::Ppm(c) => format!("{} (µg/g)", self.session.inputs.channels[c].name),
             Quantity::Age68 => "206/238 age (Ma)".to_string(),
             Quantity::Age76 => "207/206 age (Ma)".to_string(),
             Quantity::Age82 => "208/232 age (Ma)".to_string(),

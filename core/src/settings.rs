@@ -154,6 +154,8 @@ pub struct Settings {
     pub rank_by_age: bool,
     pub show_actual_below_dl: bool,
     pub show_uncertainty_columns: bool,
+    /// Show the 2s and detection-limit columns of laser contents (µg/g).
+    pub show_te_uncertainty_columns: bool,
     pub recent_projects: Vec<String>,
     pub thresholds: MineralIdThresholds,
     pub plot_export: PlotExport,
@@ -221,6 +223,7 @@ impl Default for Settings {
             rank_by_age: false,
             show_actual_below_dl: false,
             show_uncertainty_columns: false,
+            show_te_uncertainty_columns: true,
             recent_projects: Vec::new(),
             thresholds: MineralIdThresholds::default(),
             plot_export: PlotExport::default(),
@@ -321,6 +324,7 @@ impl Settings {
         if let Some(v) = read_json(&f("detection_limit_display.json")) {
             s.show_actual_below_dl = v.get("show_actual_values").and_then(|x| x.as_bool()).unwrap_or(false);
             s.show_uncertainty_columns = v.get("show_uncertainty_columns").and_then(|x| x.as_bool()).unwrap_or(false);
+            s.show_te_uncertainty_columns = v.get("show_laser_uncertainty_columns").and_then(|x| x.as_bool()).unwrap_or(true);
         }
         if let Some(v) = read_json(&f("recent_projects.json")) {
             s.recent_projects = v.get("paths").and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -455,7 +459,7 @@ impl Settings {
         )?;
         self.write(
             "detection_limit_display.json",
-            &json!({"show_actual_values": self.show_actual_below_dl, "show_uncertainty_columns": self.show_uncertainty_columns}),
+            &json!({"show_actual_values": self.show_actual_below_dl, "show_uncertainty_columns": self.show_uncertainty_columns, "show_laser_uncertainty_columns": self.show_te_uncertainty_columns}),
         )?;
         let recent: Vec<&String> = self.recent_projects.iter().take(10).collect();
         self.write("recent_projects.json", &json!({ "paths": recent }))?;

@@ -69,7 +69,7 @@ impl TraceApp {
                     });
                 });
                 section(ui, &t, "Import a table", |ui| {
-                    ui.label(RichText::new("A CSV file with material, quantity, value, 2s uncertainty and source columns. Ratios use names like 206Pb/238U; contents use element symbols, in ppm.").color(t.dim).size(12.0));
+                    crate::theme::info(ui, &t, "A CSV file with material, quantity, value, 2s uncertainty and source columns. Ratios use names like 206Pb/238U; contents use element symbols, in µg/g.");
                     if ui.button("Import CSV…").clicked() {
                         if let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file() {
                             match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| refmat::merge_csv(&mut self.session.rms, &text)) {
@@ -149,7 +149,7 @@ impl TraceApp {
                     ui.end_row();
                     for key in keys {
                         let v = m.values.get_mut(&key).expect("key exists");
-                        let unit = if key.contains('/') { "" } else { " ppm" };
+                        let unit = if key.contains('/') { "" } else { " µg/g" };
                         ui.label(format!("{key}{unit}"));
                         let speed = (v.value.abs() * 1e-3).max(1e-6);
                         changed |= ui.add(egui::DragValue::new(&mut v.value).speed(speed).custom_formatter(|x, _| fmt_sig(x, 6))).changed();

@@ -313,24 +313,60 @@ pub fn filter_bar_with(ui: &mut Ui, st: &mut TableState, cols: &[String], t: &Th
             st.conditions.remove(k);
         }
         ui.separator();
-        if ui.button(if st.show_columns { "Hide columns" } else { "Columns" }).on_hover_text("Show or hide columns").clicked() {
-            st.show_columns = !st.show_columns;
-        }
-    });
-    if st.show_columns {
-        ui.horizontal_wrapped(|ui| {
+        // the columns, by the groups of the table (General, Raw data, Chemical age …): single columns or whole groups
+        let shown = cols.iter().filter(|c| !st.hidden.contains(*c)).count();
+        chemchron_laser::theme::sticky_menu(ui, format!("Columns ({shown} of {})", cols.len()), |ui| {
+            ui.horizontal(|ui| {
+                if ui.small_button("Show all").clicked() {
+                    st.hidden.clear();
+                }
+                if ui.small_button("Hide all").clicked() {
+                    // the label stays, so the rows can still be told apart
+                    st.hidden = cols.iter().filter(|c| c.as_str() != "Label").cloned().collect();
+                }
+            });
+            ui.separator();
+            let mut groups: Vec<(&'static str, Vec<&String>)> = Vec::new();
             for c in cols {
-                let mut on = !st.hidden.contains(c);
-                if ui.checkbox(&mut on, display_name(c)).changed() {
-                    if on {
-                        st.hidden.remove(c);
-                    } else {
-                        st.hidden.insert(c.clone());
-                    }
+                let g = st.block_of.map_or("Columns", |f| f(c));
+                match groups.iter_mut().find(|x| x.0 == g) {
+                    Some(x) => x.1.push(c),
+                    None => groups.push((g, vec![c])),
                 }
             }
+            egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                for (g, members) in &groups {
+                    let n_on = members.iter().filter(|c| !st.hidden.contains(**c)).count();
+                    ui.horizontal(|ui| {
+                        let mut all = n_on == members.len();
+                        if ui.checkbox(&mut all, RichText::new(format!("{g} ({n_on}/{})", members.len())).strong()).on_hover_text("Show or hide the whole group").changed() {
+                            for c in members {
+                                if all {
+                                    st.hidden.remove(*c);
+                                } else if c.as_str() != "Label" {
+                                    st.hidden.insert((*c).clone());
+                                }
+                            }
+                        }
+                    });
+                    ui.indent((id, "cols", *g), |ui| {
+                        egui::CollapsingHeader::new(RichText::new("single columns").size(11.5)).id_salt((id, "colgroup", *g)).default_open(false).show(ui, |ui| {
+                            for c in members {
+                                let mut on = !st.hidden.contains(*c);
+                                if ui.checkbox(&mut on, display_name(c)).changed() {
+                                    if on {
+                                        st.hidden.remove(*c);
+                                    } else {
+                                        st.hidden.insert((*c).clone());
+                                    }
+                                }
+                            }
+                        });
+                    });
+                }
+            });
         });
-    }
+    });
 }
 
 pub fn show(ui: &mut Ui, id: &str, rows: &[Row], vis: &[usize], cols: &[String], st: &mut TableState, look: &Look) -> TableEvents {

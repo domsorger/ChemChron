@@ -186,7 +186,7 @@ pub fn page_references(app: &mut ChemApp, ui: &mut Ui) {
                     }
                     ui.end_row();
                 });
-                ui.label(RichText::new("The one accepted age of this material: EPMA compares chemical ages with it, Combine compares U–Pb ages with it.").color(t.dim).size(11.5));
+                chemchron_laser::theme::info(ui, &t, "The one accepted age of this material: EPMA compares chemical ages with it, Combine compares U–Pb ages with it.");
             });
             section(ui, &t, "Identified in labels by", |ui| {
                 ui.label(
@@ -280,7 +280,7 @@ pub fn page_references(app: &mut ChemApp, ui: &mut Ui) {
                                 }
                             }
                         }
-                        ui.label(RichText::new(if k.contains('/') { "ratio" } else { "ppm" }).color(t.dim).size(11.5));
+                        ui.label(RichText::new(if k.contains('/') { "ratio" } else { "µg/g" }).color(t.dim).size(11.5));
                         if ui.small_button("x").clicked() {
                             remove = Some(k.clone());
                         }

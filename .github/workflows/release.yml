@@ -1,5 +1,5 @@
 # Builds ChemChron for every system, by hand (Actions > Build ChemChron > Run
-# workflow) or when a version tag is pushed (e.g. v1.2.0).
+# workflow) or when a version tag is pushed (e.g. v1.2.1).
 #
 # On a tag push each build job uploads its files directly to the GitHub release
 # of that tag in this repository (default GITHUB_TOKEN); manual runs keep their

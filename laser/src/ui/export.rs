@@ -71,7 +71,7 @@ impl TraceApp {
         let stem = sanitize(&self.session.name);
         section(ui, &t, "Results", |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Excel workbook…").on_hover_text("Metadata, results, reference-material checks and group ages on separate sheets").clicked() {
+                if ui.button("Excel workbook…").on_hover_text("Metadata, results, reference-material checks, group ages and (if there are any) the host-subtracted inclusions on separate sheets").clicked() {
                     if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.xlsx")).add_filter("Excel", &["xlsx"]).save_file() {
                         match export::write_xlsx(&self.session, &self.red, &path) {
                             Ok(()) => self.say(format!("Saved {}", path.display()), false),
@@ -79,7 +79,7 @@ impl TraceApp {
                         }
                     }
                 }
-                if ui.button("CSV with metadata…").clicked() {
+                if ui.button("CSV with metadata…").on_hover_text("The results; host-subtracted inclusions go to a second file …_inclusions.csv beside it").clicked() {
                     if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.csv")).add_filter("CSV", &["csv"]).save_file() {
                         match export::write_results_csv(&self.session, &self.red, &path) {
                             Ok(()) => self.say(format!("Saved {}", path.display()), false),
@@ -130,7 +130,7 @@ impl TraceApp {
         if self.embedded {
             // inside ChemChron the session is saved from the header ("Save laser session")
             section(ui, &t, "Combined results", |ui| {
-                ui.label(RichText::new("Sends the ratios, ages and element contents of every analysis to Combined results, linked to EPMA analyses with the same label (spots without one become rows of their own). Send again after changing the reduction.").color(t.dim).size(12.0));
+                crate::theme::info(ui, &t, "Sends the ratios, ages and element contents of every analysis to Combined results, linked to EPMA analyses with the same label (spots without one become rows of their own). Send again after changing the reduction.");
                 match self.sent_revision {
                     Some(r) if r != self.revision => {
                         ui.colored_label(t.warn, "The results changed since they were last sent: send them again to update Combined results.");
@@ -161,7 +161,7 @@ impl TraceApp {
             return;
         }
         section(ui, &t, "Session", |ui| {
-            ui.label(RichText::new("Selections and settings as readable text. Raw files are referenced by path and fingerprint, not copied.").color(t.dim).size(12.0));
+            crate::theme::info(ui, &t, "Selections and settings as readable text. Raw files are referenced by path and fingerprint, not copied.");
             if let Some(p) = &self.session_path {
                 ui.label(RichText::new(p.display().to_string()).color(t.dim).size(11.5));
             }

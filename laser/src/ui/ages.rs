@@ -237,7 +237,7 @@ impl TraceApp {
             }
             if let Some(m) = &w {
                 if m.unc2s_mswd > m.unc2s {
-                    ui.label(RichText::new("The 2s is enlarged by √MSWD: the scatter is more than the uncertainties explain (P < 0.05).").color(t.dim).size(12.0));
+                    crate::theme::info(ui, &t, "The 2s is enlarged by √MSWD: the scatter is more than the uncertainties explain (P < 0.05).");
                 }
             }
         });

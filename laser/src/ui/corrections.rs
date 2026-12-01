@@ -94,7 +94,7 @@ impl TraceApp {
     pub fn is_unit(&self) -> (f64, String) {
         match self.is_oxide().and_then(|o| chemchron_laser_core::oxides::ppm_per_wt_pct(&o).map(|f| (f, o))) {
             Some((f, o)) => (f, format!("{o} wt%")),
-            None => (1.0, format!("{} ppm", self.is_element())),
+            None => (1.0, format!("{} µg/g", self.is_element())),
         }
     }
 
@@ -122,12 +122,12 @@ impl TraceApp {
                 }
             });
             if te_on {
-                ui.label(RichText::new("A cut-out leaves its sweeps out for the elements it names; for U–Pb, a cut-out on Pb206, Pb207, Pb208, U238 or Th232 leaves them out of the ratios using that channel.").color(t.dim).size(11.5));
+                crate::theme::info(ui, &t, "A cut-out leaves its sweeps out for the elements it names; for U–Pb, a cut-out on Pb206, Pb207, Pb208, U238 or Th232 leaves them out of the ratios using that channel.");
             } else {
-                ui.label(RichText::new("U–Pb only: draw cut-outs by hand on the raw Pb, U and Th signals (Signal page); they leave those sweeps out of the ratios using that channel.").color(t.dim).size(11.5));
+                crate::theme::info(ui, &t, "U–Pb only: draw cut-outs by hand on the raw Pb, U and Th signals (Signal page); they leave those sweeps out of the ratios using that channel.");
             }
             if e.inclusions.automatic() {
-                ui.label(RichText::new("Automatic, in unknowns only: for trace elements a run of sweeps whose element / internal-standard ratio jumps is left out for that element; for U–Pb a run whose 207Pb/206Pb or 204Pb jumps (common Pb, older inclusion) is left out of that spot's ratios.").color(t.dim).size(11.5));
+                crate::theme::info(ui, &t, "Automatic, in unknowns only: for trace elements a run of sweeps whose element / internal-standard ratio jumps is left out for that element; for U–Pb a run whose 207Pb/206Pb or 204Pb jumps (common Pb, older inclusion) is left out of that spot's ratios.");
                 form_row(ui, &t, "Spike above", |ui| {
                     changed |= ui
                         .add(egui::DragValue::new(&mut e.inclusion_k).speed(0.1).range(2.0..=20.0).suffix(" robust SD"))
@@ -308,7 +308,7 @@ impl TraceApp {
                 let r = ui.add(egui::DragValue::new(&mut self.session.settings.outlier_k).speed(0.1).range(0.0..=20.0).suffix(" robust SD"));
                 self.changed |= r.changed();
             });
-            ui.label(RichText::new("For every channel of every selection: sweeps further than this from the median, up or down, are left out. 0 keeps all.").color(t.dim).size(11.5));
+            crate::theme::info(ui, &t, "For every channel of every selection: sweeps further than this from the median, up or down, are left out. 0 keeps all.");
         });
     }
 
@@ -500,7 +500,7 @@ impl TraceApp {
         section(ui, &t, "Decay constants", |ui| {
             let d = &mut self.session.settings.upb.decay;
             if embedded {
-                ui.label(RichText::new("The lab's decay constants are used for every part (set them in Settings > Decay constants).").color(t.dim).size(11.5));
+                crate::theme::info(ui, &t, "The lab's decay constants are used for every part (set them in Settings > Decay constants).");
                 egui::Grid::new("decay_grid").show(ui, |ui| {
                     for (label, v) in [("λ ²³⁸U (1/yr)", d.l238), ("λ ²³⁵U (1/yr)", d.l235), ("λ ²³²Th (1/yr)", d.l232)] {
                         ui.label(RichText::new(label).color(t.dim));
@@ -520,7 +520,7 @@ impl TraceApp {
                 });
                 return;
             }
-            ui.label(RichText::new("Used for all ages of this session. Defaults: Steiger & Jäger (1977); ²³⁸U/²³⁵U Hiess et al. (2012); ²³⁰Th Cheng et al. (2013).").color(t.dim).size(11.5));
+            crate::theme::info(ui, &t, "Used for all ages of this session. Defaults: Steiger & Jäger (1977); ²³⁸U/²³⁵U Hiess et al. (2012); ²³⁰Th Cheng et al. (2013).");
             egui::Grid::new("decay_grid").show(ui, |ui| {
                 for (label, v, fmt) in [
                     ("λ ²³⁸U (1/yr)", &mut d.l238, 6usize),
@@ -557,6 +557,8 @@ impl TraceApp {
             .map(|g| (g.id, g.name.clone()))
             .collect();
         let channels: Vec<String> = self.session.inputs.channels.iter().map(|c| c.name.clone()).collect();
+        // the measured elements (not mercury), for dwell times per element
+        let channel_names: Vec<String> = self.session.inputs.channels.iter().filter(|c| c.isotope.as_ref().is_some_and(|i| i.element != "Hg")).map(|c| c.name.clone()).collect();
         let mut changed = false;
         let te_ids: Vec<u64> = self.session.groups.iter().filter(|g| g.kind != GroupKind::Baseline).map(|g| g.id).collect();
         section(ui, &t, "Trace elements", |ui| {
@@ -588,18 +590,66 @@ impl TraceApp {
                     }
                 });
             });
-            let mut known = e.dwell_s.is_some();
+            // dwell time: the time each mass is counted in one sweep
+            let mode = if !e.dwell_per_channel.is_empty() { 2 } else if e.dwell_s.is_some() { 1 } else { 0 };
+            let mut new_mode = mode;
             form_row(ui, &t, "Dwell per channel", |ui| {
-                if ui.checkbox(&mut known, "").on_hover_text("Off: estimated as sweep time / channels").changed() {
-                    e.dwell_s = if known { Some(0.01) } else { None };
-                    changed = true;
-                }
-                if let Some(v) = &mut e.dwell_s {
-                    changed |= ui.add(egui::DragValue::new(v).speed(0.0005).range(1e-5..=1.0).suffix(" s")).changed();
-                } else {
-                    ui.label(RichText::new("estimated").color(t.dim));
-                }
+                egui::ComboBox::from_id_salt("dwell_mode")
+                    .selected_text(["estimated (sweep / channels)", "one value for all", "per element"][mode])
+                    .width(178.0)
+                    .show_ui(ui, |ui| {
+                        for (k, label) in ["estimated (sweep / channels)", "one value for all", "per element"].iter().enumerate() {
+                            ui.selectable_value(&mut new_mode, k, *label);
+                        }
+                    })
+                    .response
+                    .on_hover_text("The time the mass spectrometer counts each mass in one sweep (from the method of the ICP-MS). Used for the Pettke detection limit and the counting statistics of inclusions.");
             });
+            if new_mode != mode {
+                changed = true;
+                match new_mode {
+                    0 => {
+                        e.dwell_s = None;
+                        e.dwell_per_channel.clear();
+                    }
+                    1 => {
+                        e.dwell_s = Some(e.dwell_s.unwrap_or(0.01));
+                        e.dwell_per_channel.clear();
+                    }
+                    _ => {
+                        let d = e.dwell_s.unwrap_or(0.01);
+                        for n in &channel_names {
+                            e.dwell_per_channel.insert(n.clone(), d);
+                        }
+                    }
+                }
+            }
+            if new_mode == 1 {
+                if let Some(v) = &mut e.dwell_s {
+                    let mut ms = *v * 1000.0;
+                    form_row(ui, &t, "", |ui| {
+                        if ui.add(egui::DragValue::new(&mut ms).speed(0.1).range(0.01..=1000.0).max_decimals(3).suffix(" ms")).changed() {
+                            *v = ms / 1000.0;
+                            changed = true;
+                        }
+                    });
+                }
+            } else if new_mode == 2 {
+                egui::Grid::new("dwell_grid").num_columns(4).spacing([6.0, 2.0]).show(ui, |ui| {
+                    for (k, n) in channel_names.iter().enumerate() {
+                        let v = e.dwell_per_channel.entry(n.clone()).or_insert(0.01);
+                        let mut ms = *v * 1000.0;
+                        ui.label(RichText::new(n).size(12.0));
+                        if ui.add(egui::DragValue::new(&mut ms).speed(0.1).range(0.01..=1000.0).max_decimals(3).suffix(" ms")).changed() {
+                            *v = ms / 1000.0;
+                            changed = true;
+                        }
+                        if k % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            }
         });
         if self.session.settings.te.use_internal_standard {
             let element = self.is_element();
@@ -609,7 +659,7 @@ impl TraceApp {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Typed as").color(t.dim));
                     changed |= ui.radio_value(&mut te.is_as_oxide, true, "oxide wt%").changed();
-                    changed |= ui.radio_value(&mut te.is_as_oxide, false, "element ppm").changed();
+                    changed |= ui.radio_value(&mut te.is_as_oxide, false, "element µg/g").changed();
                 });
                 if te.is_as_oxide {
                     let shown = if te.is_oxide.is_empty() { chemchron_laser_core::oxides::default_oxide(&element).unwrap_or("choose").to_string() } else { te.is_oxide.clone() };
@@ -959,7 +1009,7 @@ impl TraceApp {
             let label = if te.is_channel.is_some() {
                 format!("{name} sensitivity relative to the internal standard")
             } else {
-                format!("{name} sensitivity (CPS per ppm)")
+                format!("{name} sensitivity (CPS per µg/g)")
             };
             let ids = self.selection_ids_at_mid(cal.group);
             self.plot_curve(ui, &cal.curve, &label, &ids, None);

@@ -414,7 +414,11 @@ fn an_inclusion_is_split_off_into_its_own_analysis() {
     assert!(app.session.group(incl.group).unwrap().name.ends_with(" inclusions"));
     let host = app.session.selections.iter().find(|s| s.id == id).unwrap();
     assert!(host.start < a && host.end > b, "the spot stays one analysis over its whole range");
-    assert_eq!(host.cutouts.len(), 1, "with its cut-out");
+    // the cut-out is replaced by the inclusion analysis, which is left out of the spot for every element
+    assert!(host.cutouts.is_empty(), "the cut-out went with the split-off");
+    assert_eq!(app.session.inclusion_ranges(host), vec![(a, b)]);
+    let hr = app.red.result_for(id).unwrap();
+    assert!(hr.cuts.iter().filter(|c| !c.auto).map(|c| c.channel).collect::<std::collections::BTreeSet<_>>().len() == app.session.inputs.channels.len(), "every channel of the spot leaves the inclusion out");
     assert!(incl.cutouts.is_empty(), "the inclusion analysis keeps all elements");
     assert_eq!(app.session.selections.len(), n + 1);
     // the inclusion part has the high Y, the host part not
@@ -481,4 +485,34 @@ fn secondary_reference_materials_join_the_excess() {
     assert_eq!(r76.n_secondary, 0);
     let r75 = model.ratio(RatioKind::R75).unwrap();
     assert!(r75.left_out.is_empty() && r75.n_secondary > 0, "207/235 of Trebilcock is used");
+}
+
+#[test]
+fn several_inclusions_are_split_off_and_all_left_out_of_their_spot() {
+    let mut h = harness();
+    let (id, a, b) = {
+        let app = h.state();
+        let s = app.session.selections.iter().find(|s| s.label.starts_with("Sample A")).unwrap();
+        (s.id, s.start, s.end)
+    };
+    let (c1, c2) = ((a + 3.0, a + 5.0), (b - 6.0, b - 4.0));
+    {
+        let app = h.state_mut();
+        let s = app.session.selections.iter_mut().find(|s| s.id == id).unwrap();
+        s.cutouts.push(Cutout { start: c1.0, end: c1.1, channels: vec!["La139".into()] });
+        s.cutouts.push(Cutout { start: c2.0, end: c2.1, channels: vec!["Y89".into()] });
+        // both cut-outs split off, one after the other (the first leaves the list)
+        app.split_off(id, 0);
+        app.split_off(id, 0);
+    }
+    settle(&mut h);
+    let app = h.state();
+    let host = app.session.selections.iter().find(|s| s.id == id).unwrap();
+    let label = host.label.clone();
+    assert!(app.session.selections.iter().any(|s| s.label == format!("{label}_incl")));
+    assert!(app.session.selections.iter().any(|s| s.label == format!("{label}_incl2")), "a second inclusion gets its own label");
+    let mut ranges = app.session.inclusion_ranges(host);
+    ranges.sort_by(|x, y| x.0.total_cmp(&y.0));
+    assert_eq!(ranges, vec![c1, c2], "both are left out of the spot");
+    assert!(host.cutouts.is_empty());
 }

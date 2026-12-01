@@ -109,6 +109,8 @@ pub struct TraceApp {
     pub stale: bool,
     /// Set by the "from EPMA" button (internal standard); ChemChron fills the contents.
     pub request_is_from_epma: bool,
+    /// Asks the main program for the inclusions' contents from EPMA.
+    pub request_inclusions_from_epma: bool,
     /// Set by "Send to Combined results"; ChemChron links the results.
     pub request_push: bool,
     /// Set by "Demo session" inside ChemChron: the demo with EPMA data too.
@@ -175,6 +177,7 @@ impl TraceApp {
             changed: false,
             stale: false,
             request_is_from_epma: false,
+            request_inclusions_from_epma: false,
             request_push: false,
             request_demo: false,
             sent_revision: None,
@@ -761,6 +764,12 @@ impl TraceApp {
                 self.page = page;
             }
         }
+        ui.add_space(12.0);
+        ui.label(
+            egui::RichText::new("LA-ICP-MS data reduction: U–Th–Pb ratios and ages, trace-element contents and inclusions (host subtracted), with quality checks. Send the results to Combined results for plots, the link to EPMA and the long-term logs.")
+                .color(t.dim)
+                .size(11.5),
+        );
     }
 
     fn close_dialog(&mut self, ctx: &Context) {

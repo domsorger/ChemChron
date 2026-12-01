@@ -3,6 +3,7 @@
 //! time, each scheme calculates sweep by sweep, and statistics are taken over
 //! each selection afterwards.
 
+pub mod inclusion;
 pub mod qa;
 pub mod te;
 pub mod upb;
@@ -42,6 +43,8 @@ pub struct SelResult {
     pub flags: Vec<String>,
     /// Sweeps left out for single elements (inclusions).
     pub cuts: Vec<Cut>,
+    /// Host-subtracted contents, when the selection is an inclusion.
+    pub inclusion: Option<Result<inclusion::InclusionResult, String>>,
 }
 
 /// Sweeps of one selection left out for one channel only.
@@ -179,6 +182,7 @@ pub fn reduce(session: &Session) -> Reduction {
             let is_index = te.is_channel.as_ref().and_then(|n| session.inputs.channel_index(n));
             let is_values = is_index.filter(|_| te.use_internal_standard).map(|i| subtracted(session, &out, i, range.clone()));
             let is_sample = session.group_of(s).is_some_and(|g| g.kind == GroupKind::Sample);
+            let inclusion_ranges = session.inclusion_ranges(s);
             for c in 0..n_channels {
                 let v = subtracted(session, &out, c, range.clone());
                 let mut keep = stats::outlier_mask(&v, k);
@@ -198,6 +202,19 @@ pub fn reduce(session: &Session) -> Reduction {
                     if !hand.is_empty() {
                         cuts.push(Cut { channel: c, auto: false, sweeps: hand });
                     }
+                }
+                // the inclusions split off from this spot are left out for every element (clean host)
+                let incl: Vec<usize> = range
+                    .clone()
+                    .enumerate()
+                    .filter(|(_, i)| inclusion_ranges.iter().any(|(a, b)| session.inputs.time[*i] >= *a && session.inputs.time[*i] <= *b))
+                    .map(|(j, i)| {
+                        keep[j] = false;
+                        i
+                    })
+                    .collect();
+                if !incl.is_empty() {
+                    cuts.push(Cut { channel: c, auto: false, sweeps: incl });
                 }
                 // automatic removal only in unknowns: reference materials and glasses are left as they are
                 if te.enabled && mode.automatic() && is_sample && Some(c) != is_index && !te.inclusion_skip.iter().any(|x| x == name) {
@@ -223,10 +240,12 @@ pub fn reduce(session: &Session) -> Reduction {
             upb: None,
             flags: Vec::new(),
             cuts,
+            inclusion: None,
         });
     }
     if session.settings.te.enabled {
         te::run(session, &mut out);
+        inclusion::run(session, &mut out);
     }
     if session.settings.upb.enabled {
         upb::run(session, &mut out);
@@ -261,7 +280,7 @@ impl SeriesKey {
             SeriesKey::TotalBeam => "Total beam (CPS)".to_string(),
             SeriesKey::BaselineCurve(c) => format!("{} baseline", name(*c)),
             SeriesKey::Subtracted(c) => format!("{} minus baseline", name(*c)),
-            SeriesKey::Ppm(c) => format!("{} (ppm)", name(*c)),
+            SeriesKey::Ppm(c) => format!("{} (µg/g)", name(*c)),
             SeriesKey::BeamSeconds => "Beam seconds".to_string(),
             SeriesKey::RatioRaw(r) => format!("{} raw", r.key()),
             SeriesKey::RatioDownhole(r) => format!("{} down-hole corrected", r.key()),

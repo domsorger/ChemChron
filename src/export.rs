@@ -16,7 +16,7 @@ pub const GROUPS: [(&str, &str); 6] = [
     ("upb", "U–Pb ages, ratios and checks"),
     ("ref", "Reference / sample-group checks"),
     ("comp", "Mineral composition (wt%, apfu, end-members)"),
-    ("trace", "Trace elements (ppm)"),
+    ("trace", "Trace elements (µg/g)"),
     ("summary", "Summary sheets"),
 ];
 
@@ -62,9 +62,10 @@ pub fn sheets(app: &ChemApp) -> Vec<Sheet> {
     }
     if wanted(app, "comp") {
         for (name, rows, is_ref) in [("Mineral composition Samples", &samples, false), ("Mineral composition References", &refs, true)] {
-            let cols: Vec<String> = columns::mineral_columns(&app.data.active, &app.data.trace, is_ref)
+            let cols: Vec<String> = columns::keep_for_minerals(columns::mineral_columns(&app.data.active, &app.data.trace, is_ref), rows.iter())
                 .into_iter()
                 .filter(|c| app.settings.show_uncertainty_columns || (!c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")))
+                .filter(|c| app.settings.show_te_uncertainty_columns || (!c.ends_with("_2s_ppm") && !c.ends_with("_LOD_ppm")))
                 .filter(|c| wanted(app, "trace") || chemchron_core::trace::trace_field(c).is_none())
                 .collect();
             let rows: Vec<Row> = rows.iter().filter(|r| !truthy(r, "No_EPMA")).cloned().collect();
@@ -307,7 +308,7 @@ pub fn isoplotr_text(app: &ChemApp) -> String {
 pub fn page_export(app: &mut ChemApp, ui: &mut Ui) {
     let t = app.theme();
     ui.heading("Export");
-    ui.label(RichText::new("The analysis table and the Summary: Geochronology and Mineral composition sheets for samples and references, plus the Summary sheets (U–Pb Summary for every age type). Reference rows are coloured within / outside 2σ in workbooks.").color(t.dim).size(12.0));
+    chemchron_laser::theme::info(ui, &t, "The analysis table and the Summary: Geochronology and Mineral composition sheets for samples and references, plus the Summary sheets (U–Pb Summary for every age type). Reference rows are coloured within / outside 2σ in workbooks.");
     section(ui, &t, "Columns", |ui| {
         for (k, label) in GROUPS {
             let mut on = *app.combine.export_choice.get(k).unwrap_or(&true);
@@ -357,5 +358,5 @@ pub fn page_export(app: &mut ChemApp, ui: &mut Ui) {
         ui.label(RichText::new(format!("{}: {} rows × {} columns", sh.name, sh.rows.len(), sh.columns.len())).color(t.dim).size(12.0));
     }
     ui.add_space(6.0);
-    ui.label(RichText::new("Laser results on their own (with every sweep and metadata) are exported from LA-ICP-MS > Export.").color(t.dim).size(12.0));
+    chemchron_laser::theme::info(ui, &t, "Laser results on their own (with every sweep and metadata) are exported from LA-ICP-MS > Export.");
 }

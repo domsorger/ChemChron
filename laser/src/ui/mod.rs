@@ -7,6 +7,7 @@ pub mod corrections;
 pub mod data;
 pub mod elements;
 pub mod export;
+pub mod inclusion;
 pub mod map;
 pub mod quality;
 pub mod references;

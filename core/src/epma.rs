@@ -82,7 +82,20 @@ pub fn looks_like_epma_export(text: &str) -> bool {
 
 pub fn detect_active_oxides(header: &[String]) -> Vec<String> {
     let present: Vec<String> = header.iter().filter_map(|c| c.trim().strip_suffix("(Mass%)").map(String::from)).collect();
-    optional_oxides_master().into_iter().filter(|o| present.iter().any(|p| p == o)).map(String::from).collect()
+    with_majors_if_undated(optional_oxides_master(), &present)
+}
+
+/// The oxides of a file that are used. The major elements of silicates
+/// (FeO, MgO …, F, Cl) only in files without ThO2, UO2 and PbO (garnet, glass),
+/// so a dating file keeps exactly the oxides it always had.
+fn with_majors_if_undated(master: Vec<&'static str>, present: &[String]) -> Vec<String> {
+    let dated = PARENT_OXIDES.iter().any(|p| present.iter().any(|x| x == p));
+    master
+        .into_iter()
+        .filter(|o| present.iter().any(|p| p == o))
+        .filter(|o| !dated || !MAJOR_OXIDES.contains(o))
+        .map(String::from)
+        .collect()
 }
 
 pub struct Parsed {
@@ -151,29 +164,48 @@ pub fn parse_epma_export(text: &str) -> Parsed {
         let ci = idx("Comment").unwrap_or(1);
         let comment = raw.get(ci).map(|s| s.trim().to_string()).unwrap_or_default();
         let label = if comment.is_empty() { format!("{}_{point}", current.clone().unwrap_or_else(|| "sample".into())) } else { comment };
-        let th = get_req("ThO2(Mass%)");
-        let u = get_req("UO2(Mass%)");
-        let pb = get_req("PbO(Mass%)");
-        let (th, u, pb) = match (th, u, pb) {
-            (Ok(a), Ok(b), Ok(c)) => (a, b, c),
-            (a, b, c) => {
-                let reason = a.err().or(b.err()).or(c.err()).unwrap_or_default();
-                skipped.push(format!("{label} (point {point}): {reason}"));
-                continue;
+        // an export without any of ThO2, UO2, PbO (garnet, glass) is imported for its composition only
+        let dated = ["ThO2(Mass%)", "UO2(Mass%)", "PbO(Mass%)"].iter().any(|c| idx(c).is_some());
+        let (th, u, pb) = if dated {
+            let th = get_req("ThO2(Mass%)");
+            let u = get_req("UO2(Mass%)");
+            let pb = get_req("PbO(Mass%)");
+            match (th, u, pb) {
+                (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+                (a, b, c) => {
+                    let reason = a.err().or(b.err()).or(c.err()).unwrap_or_default();
+                    skipped.push(format!("{label} (point {point}): {reason}"));
+                    continue;
+                }
             }
+        } else {
+            (0.0, 0.0, 0.0)
         };
         let mut row = Row::new();
         set(&mut row, "Label", jstr(&label));
-        set(&mut row, "ThO2", jnum(th));
-        set(&mut row, "UO2", jnum(u));
-        set(&mut row, "PbO", jnum(pb));
+        if dated {
+            set(&mut row, "ThO2", jnum(th));
+            set(&mut row, "UO2", jnum(u));
+            set(&mut row, "PbO", jnum(pb));
+        } else {
+            set(&mut row, "Composition_only", serde_json::Value::Bool(true));
+        }
+        // stage position, when the export has it
+        for (k, c) in [("Stage_X", "X"), ("Stage_Y", "Y"), ("Stage_Z", "Z")] {
+            if let Some(v) = get(c) {
+                set(&mut row, k, jnum(v));
+            }
+        }
+        if let Some(v) = get("Total(Mass%)") {
+            set(&mut row, "EPMA_Total", jnum(v));
+        }
         set(&mut row, "SampleGroup", jstr(current.clone().unwrap_or_default()));
         for ox in &active {
             if let Some(v) = get(&format!("{ox}(Mass%)")) {
                 set(&mut row, ox, jnum(v));
             }
         }
-        for (ox, el) in ERR_ELEMENT {
+        for &(ox, el) in ERR_ELEMENT.iter().filter(|_| dated) {
             if let Some(e) = get(&format!("{el}(Error%)")) {
                 let b = match ox {
                     "ThO2" => th,
@@ -226,7 +258,7 @@ pub fn process_csv_text<'a>(input: &str, name: &str, ctx_for: &dyn Fn(&[String])
         let p = parse_epma_export(body);
         if p.rows.is_empty() {
             return Err(format!(
-                "{name}: no usable Th/U/Pb data points found (check ThO2(Mass%), UO2(Mass%), PbO(Mass%) columns)."
+                "{name}: no usable data points found (check the (Mass%) columns and the Point, Comment header)."
             ));
         }
         let ctx = ctx_for(&p.active);
@@ -242,12 +274,14 @@ pub fn process_csv_text<'a>(input: &str, name: &str, ctx_for: &dyn Fn(&[String])
     let table = read_csv_rows(body, ',');
     let Some(header) = table.first() else { return Err(format!("{name}: the file is empty")) };
     let header: Vec<String> = header.iter().map(|s| s.to_string()).collect();
-    let missing: Vec<&str> = REQUIRED_COLUMNS.iter().copied().filter(|c| !header.iter().any(|h| h == c)).collect();
+    // Label is always needed; ThO2, UO2, PbO only for dated analyses (a table of garnet or glass has none)
+    let has_parent = PARENT_OXIDES.iter().any(|c| header.iter().any(|h| h == c));
+    let missing: Vec<&str> =
+        REQUIRED_COLUMNS.iter().copied().filter(|c| (*c == "Label" || has_parent) && !header.iter().any(|h| h == c)).collect();
     if !missing.is_empty() {
         return Err(format!("{name}: missing required columns {missing:?}"));
     }
-    let active: Vec<String> =
-        optional_oxides_master().into_iter().filter(|o| header.iter().any(|h| h == o)).map(String::from).collect();
+    let active: Vec<String> = with_majors_if_undated(optional_oxides_master(), &header);
     let ctx = ctx_for(&active);
     let mut results = Vec::new();
     let mut skipped = Vec::new();
@@ -361,7 +395,7 @@ pub fn describe_pasted_columns(header: &[String]) -> (String, Vec<String>, Vec<S
                 || x.strip_suffix("(Mass%)").is_some_and(|o| oxides.contains(&o))
                 || strip_err(x).is_some_and(|e| elements.contains(&e.as_str()))
         })
-    } else if ["Label", "ThO2", "UO2", "PbO"].iter().all(|c| h.iter().any(|x| x == c)) {
+    } else if h.iter().any(|x| x == "Label") && (["ThO2", "UO2", "PbO"].iter().all(|c| h.iter().any(|x| x == c)) || h.iter().any(|x| oxides.contains(&x.as_str()))) {
         fmt = "chemchron";
         Box::new(move |x: &str| {
             plain.contains(&x)

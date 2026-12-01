@@ -72,11 +72,18 @@ pub struct DecimalPlaces {
     pub csutps: usize,
     pub site_sum: usize,
     pub pb_calc: usize,
+    /// Element contents from the laser (µg/g).
+    pub conc: usize,
+    /// U–Pb isotope ratios.
+    pub ratio: usize,
+    /// Laser pages with these fixed decimals (ages, ratios, contents); off: two
+    /// significant digits of each value's uncertainty.
+    pub laser_fixed: bool,
 }
 
 impl Default for DecimalPlaces {
     fn default() -> Self {
-        DecimalPlaces { age: 2, wt_pct: 4, apfu: 4, csutps: 4, site_sum: 4, pb_calc: 5 }
+        DecimalPlaces { age: 2, wt_pct: 4, apfu: 4, csutps: 4, site_sum: 4, pb_calc: 5, conc: 2, ratio: 5, laser_fixed: false }
     }
 }
 
@@ -93,12 +100,24 @@ pub const OTHER_OPTIONAL_OXIDES: [&str; 5] = ["P2O5", "SiO2", "CaO", "Y2O3", "SO
 /// Contamination monitors only, never part of the formula (except ZrO2 in zircon).
 pub const QA_ONLY_OXIDES: [&str; 2] = ["Al2O3", "ZrO2"];
 pub const PARENT_OXIDES: [&str; 3] = ["ThO2", "UO2", "PbO"];
+/// Major elements of silicates (garnet, melt). Part of the formula only of
+/// minerals that hold them (garnet); for accessory minerals they are left out
+/// as before. F and Cl are elements, counted with their oxygen equivalent.
+pub const MAJOR_OXIDES: [&str; 9] = ["Na2O", "MgO", "K2O", "TiO2", "Cr2O3", "MnO", "FeO", "F", "Cl"];
+/// Minerals and phases analysed for their composition only (no chemical age).
+pub const COMPOSITION_PHASES: [&str; 2] = ["Garnet", "Melt"];
+
+/// A mineral or phase the program knows (dated or composition only).
+pub fn known_mineral(m: &str) -> bool {
+    MINERAL_NAMES.contains(&m) || COMPOSITION_PHASES.contains(&m)
+}
 
 /// Every optional oxide, in ChemChron's column order.
 pub fn optional_oxides_master() -> Vec<&'static str> {
     let mut v: Vec<&str> = OTHER_OPTIONAL_OXIDES.to_vec();
     v.extend(FULL_REE_OXIDES);
     v.extend(QA_ONLY_OXIDES);
+    v.extend(MAJOR_OXIDES);
     v
 }
 
@@ -128,12 +147,21 @@ pub fn oxide_molar_mass(oxide: &str) -> Option<f64> {
         "PbO" => 223.1994,
         "Al2O3" => 101.9613,
         "ZrO2" => 123.2228,
+        "Na2O" => 61.9789,
+        "MgO" => 40.3044,
+        "K2O" => 94.1960,
+        "TiO2" => 79.8658,
+        "Cr2O3" => 151.9904,
+        "MnO" => 70.9374,
+        "FeO" => 71.8444,
+        "F" => 18.9984,
+        "Cl" => 35.4530,
         _ => return None,
     })
 }
 
 pub fn oxide_cations(oxide: &str) -> f64 {
-    if matches!(oxide, "SiO2" | "CaO" | "ThO2" | "UO2" | "PbO" | "SO3" | "ZrO2") {
+    if matches!(oxide, "SiO2" | "CaO" | "ThO2" | "UO2" | "PbO" | "SO3" | "ZrO2" | "MgO" | "TiO2" | "MnO" | "FeO" | "F" | "Cl") {
         1.0
     } else {
         2.0
@@ -141,11 +169,13 @@ pub fn oxide_cations(oxide: &str) -> f64 {
 }
 
 pub fn oxide_oxygens(oxide: &str) -> f64 {
-    if oxide == "P2O5" {
+    if matches!(oxide, "F" | "Cl") {
+        0.0
+    } else if oxide == "P2O5" {
         5.0
     } else if oxide.ends_with("O3") {
         3.0
-    } else if matches!(oxide, "SiO2" | "ThO2" | "UO2" | "ZrO2") {
+    } else if matches!(oxide, "SiO2" | "ThO2" | "UO2" | "ZrO2" | "TiO2") {
         2.0
     } else {
         1.0
@@ -186,6 +216,15 @@ pub fn element_symbol(oxide: &str) -> &'static str {
         "PbO" => "Pb",
         "Al2O3" => "Al",
         "ZrO2" => "Zr",
+        "Na2O" => "Na",
+        "MgO" => "Mg",
+        "K2O" => "K",
+        "TiO2" => "Ti",
+        "Cr2O3" => "Cr",
+        "MnO" => "Mn",
+        "FeO" => "Fe",
+        "F" => "F",
+        "Cl" => "Cl",
         _ => "?",
     }
 }
@@ -220,12 +259,17 @@ pub fn mineral_abbreviation(m: &str) -> &str {
         "Uraninite" => "Urn",
         "Thorianite" => "Tho",
         "Zircon" => "Zrn",
+        "Garnet" => "Grt",
         other => other,
     }
 }
 
 pub fn mineral_from_abbreviation(a: &str) -> Option<&'static str> {
-    MINERAL_NAMES.iter().copied().find(|m| mineral_abbreviation(m).eq_ignore_ascii_case(a) || m.eq_ignore_ascii_case(a))
+    MINERAL_NAMES
+        .iter()
+        .chain(COMPOSITION_PHASES.iter())
+        .copied()
+        .find(|m| mineral_abbreviation(m).eq_ignore_ascii_case(a) || m.eq_ignore_ascii_case(a))
 }
 
 pub struct MineralProfile {
@@ -246,11 +290,18 @@ pub fn mineral_profile(m: &str) -> MineralProfile {
             formula_suffix: "O4",
             structural_qa_oxides: &["ZrO2"],
         },
+        "Garnet" => MineralProfile { oxygen_basis: 12.0, single_site: false, formula_suffix: "O12", structural_qa_oxides: &["Al2O3"] },
         _ => MineralProfile { oxygen_basis: 4.0, single_site: false, formula_suffix: "O4", structural_qa_oxides: &[] },
     }
 }
 
 pub fn is_structural_oxide(oxide: &str, mineral: &str) -> bool {
+    if matches!(oxide, "F" | "Cl") {
+        return false;
+    }
+    if MAJOR_OXIDES.contains(&oxide) {
+        return mineral == "Garnet";
+    }
     if !QA_ONLY_OXIDES.contains(&oxide) {
         return true;
     }
@@ -272,6 +323,20 @@ pub struct MineralIdThresholds {
     pub oxide_thpu_min: f64,
     pub oxide_p2o5_max: f64,
     pub oxide_sio2_max: f64,
+    /// Garnet: SiO₂ and Al₂O₃ ranges and the least FeO + MgO + MnO + CaO (wt%).
+    pub garnet_sio2_min: f64,
+    pub garnet_sio2_max: f64,
+    pub garnet_al2o3_min: f64,
+    pub garnet_al2o3_max: f64,
+    pub garnet_fmmc_min: f64,
+    /// Melt (glass): least SiO₂, Al₂O₃ range and least Na₂O + K₂O (wt%).
+    pub melt_sio2_min: f64,
+    pub melt_al2o3_min: f64,
+    pub melt_al2o3_max: f64,
+    pub melt_alkali_min: f64,
+    /// Garnet end-members with Fe3+ from charge balance (8 cations, 12 O);
+    /// off: all Fe as Fe2+.
+    pub garnet_fe3: bool,
 }
 
 impl Default for MineralIdThresholds {
@@ -285,6 +350,16 @@ impl Default for MineralIdThresholds {
             oxide_thpu_min: 50.0,
             oxide_p2o5_max: 5.0,
             oxide_sio2_max: 5.0,
+            garnet_sio2_min: 33.0,
+            garnet_sio2_max: 43.0,
+            garnet_al2o3_min: 17.0,
+            garnet_al2o3_max: 25.0,
+            garnet_fmmc_min: 28.0,
+            melt_sio2_min: 60.0,
+            melt_al2o3_min: 8.0,
+            melt_al2o3_max: 20.0,
+            melt_alkali_min: 4.0,
+            garnet_fe3: false,
         }
     }
 }

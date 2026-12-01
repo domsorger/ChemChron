@@ -201,6 +201,167 @@ pub struct Selection {
     pub x: Option<f64>,
     pub y: Option<f64>,
     pub spot_size: Option<f64>,
+    /// This selection is an inclusion: the host ablated with it is subtracted.
+    /// The selection's own range is the mixed (host + inclusion) interval.
+    #[serde(default)]
+    pub inclusion: Option<InclusionSetup>,
+}
+
+/// What kind of inclusion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum InclusionKind {
+    /// A single mineral (zircon, apatite, rutile …).
+    #[default]
+    Mineral,
+    /// A glassy (e.g. rehomogenised) melt inclusion.
+    Glassy,
+    /// A crystallised melt inclusion (quartz, feldspars, mica …) measured as one.
+    Polyphase,
+}
+
+impl InclusionKind {
+    pub const ALL: [InclusionKind; 3] = [InclusionKind::Mineral, InclusionKind::Glassy, InclusionKind::Polyphase];
+    pub fn label(&self) -> &'static str {
+        match self {
+            InclusionKind::Mineral => "Mineral",
+            InclusionKind::Glassy => "Melt, glassy",
+            InclusionKind::Polyphase => "Melt, polyphase",
+        }
+    }
+    pub fn is_melt(&self) -> bool {
+        !matches!(self, InclusionKind::Mineral)
+    }
+}
+
+impl InclusionSetup {
+    /// The mineral sent with the results: "Melt" for melt inclusions, else the chosen one.
+    pub fn mineral_name(&self) -> Option<String> {
+        if self.kind.is_melt() {
+            Some("Melt".to_string())
+        } else if self.mineral.is_empty() {
+            None
+        } else {
+            Some(self.mineral.clone())
+        }
+    }
+}
+
+/// A channel with a content and its 1σ (µg/g).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct ChannelContent {
+    pub channel: String,
+    pub ppm: f64,
+    #[serde(default)]
+    pub sd: f64,
+}
+
+/// How the amount of host in the mixed interval is found.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum HostAmountSetup {
+    /// A host reference element and its content in the inclusion (0: only in
+    /// the host; a known content makes it the second internal standard).
+    Reference(ChannelContent),
+    /// The mass fraction of the inclusion in the mixture, with 1σ.
+    KnownX { x: f64, sd: f64 },
+}
+
+impl Default for HostAmountSetup {
+    fn default() -> Self {
+        HostAmountSetup::Reference(ChannelContent::default())
+    }
+}
+
+/// How contents of the inclusion are scaled.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum InclusionScale {
+    /// An internal standard of the inclusion.
+    InternalStandard(ChannelContent),
+    /// The oxides add up to a total in wt% (100 − H₂O), leaving out the
+    /// elements the host is rich in.
+    OxideSum { total_wt: f64, sd_wt: f64, left_out: Vec<String> },
+}
+
+impl Default for InclusionScale {
+    fn default() -> Self {
+        InclusionScale::InternalStandard(ChannelContent::default())
+    }
+}
+
+/// Where the internal-standard contents of the inclusion come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MajorsSource {
+    /// Typed (or assigned from other measurements).
+    #[default]
+    Typed,
+    /// From the EPMA analysis with the same label (glassy inclusions).
+    EpmaByLabel,
+    /// The mean of the EPMA analyses of the glassy inclusions of the same sample.
+    SampleMean,
+}
+
+impl MajorsSource {
+    pub fn label(&self) -> &'static str {
+        match self {
+            MajorsSource::Typed => "typed / assigned",
+            MajorsSource::EpmaByLabel => "EPMA, same label",
+            MajorsSource::SampleMean => "EPMA, mean of the sample's glassy inclusions",
+        }
+    }
+}
+
+/// Host interval summed, or the sweep fit (local host fitted inside the
+/// mixed signal; glassy inclusions only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum InclusionMethod {
+    #[default]
+    HostInterval,
+    SweepFit,
+}
+
+/// The host subtraction of an inclusion analysis.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InclusionSetup {
+    pub kind: InclusionKind,
+    /// The host mineral (e.g. "Garnet"), for presets and reports.
+    pub host_mineral: String,
+    /// The mineral of a mineral inclusion (e.g. "Zircon"), sent to Combined
+    /// results; melt inclusions are "Melt".
+    pub mineral: String,
+    /// The spot the inclusion lies in.
+    pub host_selection: Option<u64>,
+    /// One or two host intervals (start, end) in seconds.
+    pub host: Vec<(f64, f64)>,
+    pub host_amount: HostAmountSetup,
+    pub scale: InclusionScale,
+    /// A known content of the host (its internal standard), for the host
+    /// composition and the mass fraction x.
+    pub host_standard: Option<ChannelContent>,
+    /// Relative variation of the host around the inclusion (1σ), e.g. zoning.
+    pub host_rel_sd: f64,
+    pub method: InclusionMethod,
+    /// Inclusions of one assemblage are averaged together.
+    pub assemblage: String,
+    pub majors: MajorsSource,
+}
+
+impl Default for InclusionSetup {
+    fn default() -> Self {
+        InclusionSetup {
+            kind: InclusionKind::Mineral,
+            host_mineral: String::new(),
+            mineral: String::new(),
+            host_selection: None,
+            host: Vec::new(),
+            host_amount: HostAmountSetup::default(),
+            scale: InclusionScale::default(),
+            host_standard: None,
+            host_rel_sd: 0.0,
+            method: InclusionMethod::HostInterval,
+            assemblage: String::new(),
+            majors: MajorsSource::Typed,
+        }
+    }
 }
 
 /// A time range of one selection left out for the named channels only
@@ -348,9 +509,14 @@ pub struct TeSettings {
     /// Per-channel calibration reference group, overriding the primary group.
     pub channel_group: BTreeMap<String, u64>,
     pub lod: LodMethod,
-    /// Dwell time of one channel in seconds for the Pettke limit; estimated
-    /// as sweep time / channel count when not stated.
+    /// Dwell time of one channel in seconds (the time the mass spectrometer
+    /// counts each mass in a sweep), for the Pettke limit and counting
+    /// statistics; estimated as sweep time / channel count when not stated.
     pub dwell_s: Option<f64>,
+    /// Dwell time per channel (s) where it differs between masses; channels
+    /// not listed take `dwell_s` or the estimate.
+    #[serde(default)]
+    pub dwell_per_channel: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -436,6 +602,7 @@ impl Default for Settings {
                 channel_group: BTreeMap::new(),
                 lod: LodMethod::Pettke,
                 dwell_s: None,
+                dwell_per_channel: BTreeMap::new(),
             },
             upb: UpbSettings {
                 enabled: true,
@@ -494,6 +661,8 @@ pub enum DemoPart {
     Combined,
     UPb,
     TraceElements,
+    /// Melt and mineral inclusions in garnet and monazite.
+    Inclusions,
 }
 
 /// Everything saved in a session file.
@@ -636,6 +805,17 @@ impl Session {
 
     /// Internal-standard content of a selection: its own value, its group's,
     /// or the accepted value of its reference material.
+    /// The time ranges of the inclusion analyses split off from a spot: they
+    /// are left out of the spot for every element, so its host signal is clean.
+    pub fn inclusion_ranges(&self, s: &Selection) -> Vec<(f64, f64)> {
+        self.selections
+            .iter()
+            .filter(|x| x.id != s.id && !x.excluded && x.inclusion.as_ref().is_some_and(|i| i.host_selection == Some(s.id)))
+            .map(|x| (x.start.max(s.start), x.end.min(s.end)))
+            .filter(|(a, b)| b > a)
+            .collect()
+    }
+
     pub fn is_value(&self, s: &Selection, element: &str) -> Option<f64> {
         if let Some(v) = s.is_ppm {
             return Some(v);

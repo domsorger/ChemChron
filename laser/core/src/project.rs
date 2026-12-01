@@ -137,6 +137,7 @@ pub fn apply_windows(session: &mut Session, windows: Vec<Window>) -> usize {
             x: None,
             y: None,
             spot_size: None,
+            inclusion: None,
         });
     }
     session.sort_selections();
@@ -223,7 +224,11 @@ pub fn reopen_session(mut session: Session, search_dirs: &[PathBuf]) -> Result<L
     let mut changed = relocate_session(&mut session, search_dirs);
     match session.source.clone() {
         SessionSource::Synthetic { seed, part } => {
-            session.inputs = crate::synthetic::demo_session_part(seed, part).inputs;
+            session.inputs = if part == DemoPart::Inclusions {
+                std::sync::Arc::new(crate::synthetic_inclusions::demo_inputs(seed))
+            } else {
+                crate::synthetic::demo_session_part(seed, part).inputs
+            };
         }
         SessionSource::Files { paths, laser_log } => {
             let list: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();

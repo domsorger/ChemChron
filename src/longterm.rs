@@ -205,6 +205,7 @@ pub fn page_long_term(app: &mut ChemApp, ui: &mut Ui) {
             return;
         }
         let fig = crate::plots::long_term_plot(&points, &title, &flag_colors);
+        let fig = crate::figure::with_view(fig, &app.combine.lt_view);
         crate::epma_pages::offer(app, &fig, if app.combine.lt_upb { "long_term_log_upb" } else { "long_term_log_chemical" });
         if ui.button("Save figure…").clicked() {
             crate::epma_pages::save_fig(app, &fig, "long_term_log");
@@ -222,7 +223,7 @@ pub fn edit_entries(app: &mut ChemApp, ui: &mut Ui, upb: bool) {
     let mut changed = false;
     let n = if upb { app.settings.upb_log.len() } else { app.settings.long_term_log.len() };
     section(ui, &t, &format!("Long-term log entries, {} ({n})", if upb { "U–Pb" } else { "chemical" }), |ui| {
-        ui.label(RichText::new("Reference analyses logged session after session, shared by all projects. Edit a session tag, label or reference, or delete an entry; changes are saved straight away. New entries come from Combined results > Long-term logs (Log the reference analyses of this project).").color(t.dim).size(12.0));
+        chemchron_laser::theme::info(ui, &t, "Reference analyses logged session after session, shared by all projects. Edit a session tag, label or reference, or delete an entry; changes are saved straight away. New entries come from Combined results > Long-term logs (Log the reference analyses of this project).");
         // filters: mineral, reference material, session, any text
         let log_now = if upb { &app.settings.upb_log } else { &app.settings.long_term_log };
         let distinct = |k: &str| {
@@ -387,13 +388,13 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
                 ui.add_enabled(u.precision_filter, egui::DragValue::new(&mut u.max_rel_2se_pct).speed(0.1).range(0.1..=100.0));
             });
         });
-        ui.label(RichText::new("Laser spots without an EPMA analysis are recognised as reference materials by the codes and alternative codes in Settings > Reference materials.").color(t.dim).size(12.0));
+        chemchron_laser::theme::info(ui, &t, "Laser spots without an EPMA analysis are recognised as reference materials by the codes and alternative codes in Settings > Reference materials.");
         }
         if uncertainty {
             // the same layout as the chemical model: heading, what it does,
             // mineral, random excess, systematic term, what is in use
             ui.heading("Uncertainty model (U–Pb ages)");
-            ui.label(RichText::new("For the whole program: the LA-ICP-MS part and Combined results use it alike.\n1. Random excess per ratio (2σ, %), per LA-ICP-MS session: from the session's reference materials (primary and secondaries; the excess that brings their pooled MSWD to 1), or manual values. It is added to each analysis's analytical uncertainty (analytical + excess) and enters weights, MSWD and outlier rejection.\n2. Systematic (2σ %): from the U–Pb long-term log (manual value until it holds 3 sessions), with the primary's accepted value and optionally the decay constants. Part of every total: single analyses, weighted means and concordia ages.").color(t.dim).size(12.0));
+            chemchron_laser::theme::info(ui, &t, "For the whole program: the LA-ICP-MS part and Combined results use it alike.\n1. Random excess per ratio (2σ, %), per LA-ICP-MS session: from the session's reference materials (primary and secondaries; the excess that brings their pooled MSWD to 1), or manual values. It is added to each analysis's analytical uncertainty (analytical + excess) and enters weights, MSWD and outlier rejection.\n2. Systematic (2σ %): from the U–Pb long-term log (manual value until it holds 3 sessions), with the primary's accepted value and optionally the decay constants. Part of every total: single analyses, weighted means and concordia ages.");
             ui.horizontal(|ui| {
                 ui.label("Mineral");
                 for m in MINERAL_NAMES {
@@ -404,7 +405,7 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
             let b = s.clone();
             let table = upbstats::ratio_excess_table(&rows, &mineral, &s.excluded_refs, &s.excluded_ratios, &crit, None);
             section(ui, &t, "Random excess per ratio", |ui| {
-                ui.label(RichText::new("The random excess is added to every analysis's analytical uncertainty (analytical + excess). It is one value per ratio and LA-ICP-MS session: the excess that brings the scatter of the session's reference materials to MSWD 1. A session without reference-material ratios uses the manual values.").color(t.dim).size(12.0));
+                chemchron_laser::theme::info(ui, &t, "The random excess is added to every analysis's analytical uncertainty (analytical + excess). It is one value per ratio and LA-ICP-MS session: the excess that brings the scatter of the session's reference materials to MSWD 1. A session without reference-material ratios uses the manual values.");
                 form_row(ui, &t, "Source", |ui| {
                     ui.radio_value(&mut s.excess_source, "project".to_string(), "From each session's reference materials");
                     ui.radio_value(&mut s.excess_source, "manual".to_string(), "Manual values for all sessions");
@@ -418,7 +419,7 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
                         ui.add_space(8.0);
                     }
                 });
-                ui.label(RichText::new("Used for all sessions when chosen above, and otherwise for sessions without reference-material ratios.").color(t.dim).size(11.5));
+                chemchron_laser::theme::info(ui, &t, "Used for all sessions when chosen above, and otherwise for sessions without reference-material ratios.");
                 ui.add_space(6.0);
 
                 // 1. the open laser session
@@ -434,7 +435,7 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
                             if let Some(l) = &laser_excess {
                                 ui.label(RichText::new(l).strong().color(t.accent));
                             }
-                            ui.label(RichText::new("Its reference materials and the scatter each shows on its own: MSWD with the analytical uncertainties only · the excess (2σ %) it alone would need. The primary is compared with its normalisation curve, the secondaries with their own mean. Untick a material or a single ratio to leave it out.").color(t.dim).size(12.0));
+                            chemchron_laser::theme::info(ui, &t, "Its reference materials and the scatter each shows on its own: MSWD with the analytical uncertainties only · the excess (2σ %) it alone would need. The primary is compared with its normalisation curve, the secondaries with their own mean. Untick a material or a single ratio to leave it out.");
                             let mut names: Vec<(String, bool)> = Vec::new();
                             for (_, _, mats) in ratios {
                                 for m in mats {
@@ -493,7 +494,7 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
                                     ui.end_row();
                                 }
                             });
-                            ui.label(RichText::new("Reference materials younger than 1000 Ma are left out of ²⁰⁷Pb/²⁰⁶Pb (their Pb–Pb age is too imprecise to be trusted). Reference spots are not tested for discordance here, since their age is known.").color(t.dim).size(11.5));
+                            chemchron_laser::theme::info(ui, &t, "Reference materials younger than 1000 Ma are left out of ²⁰⁷Pb/²⁰⁶Pb (their Pb–Pb age is too imprecise to be trusted). Reference spots are not tested for discordance here, since their age is known.");
                         }
                     }
                 });
@@ -503,7 +504,7 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
                 t.card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("2. U–Pb results imported from files (reduced ratio tables)").strong());
-                    ui.label(RichText::new("Results imported in Combined results > Data > Import laser results from files. Their excess is worked out here the same way, per session from their reference spots (an export whose uncertainties already contain an excess gives about 0 here). Results sent from the LA-ICP-MS part are not listed: their excess is the one in part 1.").color(t.dim).size(12.0));
+                    chemchron_laser::theme::info(ui, &t, "Results imported in Combined results > Data > Import laser results from files. Their excess is worked out here the same way, per session from their reference spots (an export whose uncertainties already contain an excess gives about 0 here). Results sent from the LA-ICP-MS part are not listed: their excess is the one in part 1.");
                     if upb_sessions.is_empty() {
                         ui.label(RichText::new("No U–Pb results from files in this project for this mineral.").color(t.dim));
                         return;
@@ -581,7 +582,7 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
                     ui.radio_value(&mut s.systematic_source, "manual".to_string(), "Manual");
                 });
                 ui.checkbox(&mut u.decay_in_systematic, "Include the decay-constant uncertainties").on_hover_text("Adds the decay-constant uncertainties (Settings > Decay constants) to the systematic term of every mean, isochron and concordia age: λ²³⁸U for ²⁰⁶Pb/²³⁸U ages and chemical ages, λ²³⁵U for ²⁰⁷Pb/²³⁵U, both for ²⁰⁷Pb/²⁰⁶Pb. λ²³²Th has no stated uncertainty. The same switch for U–Pb and chemical ages.");
-                ui.label(RichText::new("For laser results the accepted-value uncertainty of the session's primary reference material is added as well.").color(t.dim).size(12.0));
+                chemchron_laser::theme::info(ui, &t, "For laser results the accepted-value uncertainty of the session's primary reference material is added as well.");
                 form_row(ui, &t, "Manual (2σ %)", |ui| {
                     ui.add(egui::DragValue::new(&mut s.systematic_pct).speed(0.05).range(0.0..=20.0));
                 });
@@ -612,7 +613,7 @@ pub fn page_upb_settings(app: &mut ChemApp, ui: &mut Ui, uncertainty: bool) {
         }
         if !uncertainty {
         section(ui, &t, "Linking laser and EPMA labels", |ui| {
-            ui.label(RichText::new("Laser spots are linked to EPMA analyses with the same label (case and leading zeros of the last number ignored). When the two are named differently, rules can bring them together; they also apply to the internal standard taken from EPMA.").color(t.dim).size(12.0));
+            chemchron_laser::theme::info(ui, &t, "Laser spots are linked to EPMA analyses with the same label (case and leading zeros of the last number ignored). When the two are named differently, rules can bring them together; they also apply to the internal standard taken from EPMA.");
             let lr = &mut app.settings.label_rules;
             ui.checkbox(&mut lr.ignore_separators, "Ignore - _ . and spaces (mnz5_01 = mnz5-1 = mnz5 1)");
             ui.label(RichText::new("Replace in laser labels (in this order):").strong());

@@ -181,7 +181,7 @@ fn plan_spots(part: DemoPart) -> Vec<Spot> {
                     spots.push(rm(next("MDI"), mdi));
                 }
             }
-            DemoPart::TraceElements => {
+            DemoPart::TraceElements | DemoPart::Inclusions => {
                 for _ in 0..2 {
                     spots.push(glass(next(NIST610_GLASS), NIST610_GLASS));
                 }
@@ -213,7 +213,7 @@ fn plan_spots(part: DemoPart) -> Vec<Spot> {
         }
     }
     match part {
-        DemoPart::TraceElements => {
+        DemoPart::TraceElements | DemoPart::Inclusions => {
             spots.push(glass(next(NIST610_GLASS), NIST610_GLASS));
             spots.push(glass(next(NIST612_GLASS), NIST612_GLASS));
         }
@@ -239,12 +239,15 @@ pub fn demo_session(seed: u64) -> Session {
 /// secondaries MBA and MDI), or trace elements only (primary NIST610,
 /// secondary NIST612), with the same sample spots.
 pub fn demo_session_part(seed: u64, part: DemoPart) -> Session {
+    if part == DemoPart::Inclusions {
+        return crate::synthetic_inclusions::session(seed);
+    }
     let d = DecayConstants::default();
     let mut rms = refmat::builtin(&d);
     // the demo's reference values are the known truth of the simulation
     let trusted: &[&str] = match part {
         DemoPart::UPb => &["44069", "MBA", "MDI"],
-        DemoPart::TraceElements => &[NIST610_GLASS, NIST612_GLASS],
+        DemoPart::TraceElements | DemoPart::Inclusions => &[NIST610_GLASS, NIST612_GLASS],
         DemoPart::Combined => &[],
     };
     for m in rms.iter_mut() {
@@ -256,7 +259,7 @@ pub fn demo_session_part(seed: u64, part: DemoPart) -> Session {
     let name = match part {
         DemoPart::Combined => "Demo session (simulated data)",
         DemoPart::UPb => "Demo U–Pb session (simulated data)",
-        DemoPart::TraceElements => "Demo trace-element session (simulated data)",
+        DemoPart::TraceElements | DemoPart::Inclusions => "Demo trace-element session (simulated data)",
     };
     let mut session = Session::new(name, SessionSource::Synthetic { seed, part }, inputs, rms);
     session.clock_offset_s = 0.0;
@@ -288,7 +291,7 @@ pub fn demo_session_part(seed: u64, part: DemoPart) -> Session {
     session.apply_defaults();
     match part {
         DemoPart::UPb => session.settings.te.enabled = false,
-        DemoPart::TraceElements => session.settings.upb.enabled = false,
+        DemoPart::TraceElements | DemoPart::Inclusions => session.settings.upb.enabled = false,
         DemoPart::Combined => {}
     }
     session
@@ -305,7 +308,7 @@ fn synth_inputs(seed: u64, d: &DecayConstants, rms: &[crate::refmat::ReferenceMa
         .filter(|(_, (e, m))| match part {
             DemoPart::Combined => true,
             DemoPart::UPb => matches!(*e, "Hg" | "Pb" | "Th" | "U"),
-            DemoPart::TraceElements => !matches!((*e, *m), ("Hg", _) | ("Pb", 204) | ("Pb", 206) | ("Pb", 207)),
+            DemoPart::TraceElements | DemoPart::Inclusions => !matches!((*e, *m), ("Hg", _) | ("Pb", 204) | ("Pb", 206) | ("Pb", 207)),
         })
         .map(|(j, _)| j)
         .collect();

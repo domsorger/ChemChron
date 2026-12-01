@@ -14,6 +14,7 @@ pub mod isochron;
 pub mod overview;
 pub mod pipeline;
 pub mod processing;
+pub mod profile;
 pub mod ree;
 pub mod reference;
 pub mod row;
