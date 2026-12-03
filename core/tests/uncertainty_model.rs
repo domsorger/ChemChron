@@ -89,10 +89,10 @@ fn older_settings_switch_to_the_log() {
 
 #[test]
 fn ratios_left_out_by_hand_leave_their_ages_out_of_the_systematic_term() {
-    let s = UpbMineralUncertainty { excluded_ratios: vec!["Trebilcock|r76".into()], ..Default::default() };
-    assert!(chemchron_core::upbstats::excluded_for_age(&s, "t76").contains(&"Trebilcock".to_string()));
-    assert!(chemchron_core::upbstats::excluded_for_age(&s, "t75").contains(&"Trebilcock".to_string()));
-    assert!(!chemchron_core::upbstats::excluded_for_age(&s, "t68").contains(&"Trebilcock".to_string()));
+    let s = UpbMineralUncertainty { excluded_ratios: vec!["SYN-MNZ1|r76".into()], ..Default::default() };
+    assert!(chemchron_core::upbstats::excluded_for_age(&s, "t76").contains(&"SYN-MNZ1".to_string()));
+    assert!(chemchron_core::upbstats::excluded_for_age(&s, "t75").contains(&"SYN-MNZ1".to_string()));
+    assert!(!chemchron_core::upbstats::excluded_for_age(&s, "t68").contains(&"SYN-MNZ1".to_string()));
     assert_eq!(UpbMineralUncertainty::default().excess_source, "project");
 }
 
@@ -101,14 +101,14 @@ fn young_materials_are_left_out_of_the_pb_pb_systematic_term() {
     let mut log = Vec::new();
     for s in 0..3 {
         for k in 0..4 {
-            let mut e = entry("Trebilcock", &format!("S{s}"), 272.0);
+            let mut e = entry("SYN-MNZ1", &format!("S{s}"), 272.0);
             set(&mut e, "t76_Ma", jnum(272.0 + 60.0 * ((s * 4 + k) as f64 - 5.5)));
             set(&mut e, "t76_2s_Ma", jnum(40.0));
             log.push(e);
         }
     }
     let (_, mats) = chemchron_core::upbstats::between_session_upb_systematic(&log, "Monazite", "t76", &[]);
-    assert!(mats.iter().any(|m| m.reference == "Trebilcock" && m.left_out.is_some()), "{mats:?}");
+    assert!(mats.iter().any(|m| m.reference == "SYN-MNZ1" && m.left_out.is_some()), "{mats:?}");
     let (_, mats) = chemchron_core::upbstats::between_session_upb_systematic(&log, "Monazite", "t68", &[]);
     assert!(mats.iter().all(|m| m.left_out.is_none()));
 }

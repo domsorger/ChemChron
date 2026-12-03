@@ -143,6 +143,10 @@ pub struct InclusionValue {
     pub host_ppm: Option<f64>,
     /// The host's part of the mixed signal (background-subtracted CPS), for drawing.
     pub host_part_cps: f64,
+    /// Content of the whole mixed interval (host + inclusion, µg/g):
+    /// x·c + (1 − x)·host, NaN without x or the host's own content. The points
+    /// of the mixing line across an assemblage.
+    pub mix_ppm: f64,
     /// Relative change of the result when the assumed values are 5 % higher:
     /// (scale, host reference content).
     pub what_if_5pct: (f64, f64),
@@ -152,6 +156,8 @@ pub struct InclusionValue {
 pub struct InclusionResult {
     /// Host amount in the mixture relative to the host interval.
     pub r_host: f64,
+    /// Two standard deviations of the host amount (Monte Carlo; NaN without it).
+    pub r_host_2s: f64,
     /// Mass fraction of the inclusion in the mixed interval.
     pub x: Option<f64>,
     pub values: Vec<InclusionValue>,
@@ -451,9 +457,11 @@ fn host_variation(input: &InclusionInput) -> Vec<f64> {
 /// Contents of every Monte Carlo run, per channel: counting statistics, host
 /// variation and the assumed values, and with `with_sensitivity` also the
 /// calibration scatter of the sensitivities.
-fn monte_carlo(input: &InclusionInput, m: &Means, a: &Assumed, w: &[f64], mix: &[Vec<f64>], var: &[f64], with_sensitivity: bool) -> Vec<Vec<f64>> {
+/// Contents of every run per channel, and the host amount R of every run.
+fn monte_carlo(input: &InclusionInput, m: &Means, a: &Assumed, w: &[f64], mix: &[Vec<f64>], var: &[f64], with_sensitivity: bool) -> (Vec<Vec<f64>>, Vec<f64>) {
     let n = input.channels.len();
     let mut runs: Vec<Vec<f64>> = vec![Vec::with_capacity(input.mc_runs); n];
+    let mut r_runs: Vec<f64> = Vec::with_capacity(input.mc_runs);
     if input.mc_runs > 0 {
         let mut rng = Rng::new(if with_sensitivity { 0x5EED_1C1D } else { 0x5EED_1C1C });
         let se_mix: Vec<f64> = input.channels.iter().map(|c| counting_se(&c.mix, c.background_cps, dwell_of(input, c))).collect();
@@ -514,6 +522,9 @@ fn monte_carlo(input: &InclusionInput, m: &Means, a: &Assumed, w: &[f64], mix: &
                 input
             };
             if let Ok(sv) = contents(used, &mm, &aa, w, &mix_r) {
+                if sv.r.is_finite() {
+                    r_runs.push(sv.r);
+                }
                 for (e, v) in sv.c.iter().enumerate() {
                     if v.is_finite() {
                         runs[e].push(*v);
@@ -522,7 +533,7 @@ fn monte_carlo(input: &InclusionInput, m: &Means, a: &Assumed, w: &[f64], mix: &
             }
         }
     }
-    runs
+    (runs, r_runs)
 }
 
 /// Accessory minerals and the elements that jump together when a crystal of
@@ -650,9 +661,9 @@ pub fn quantify(input: &InclusionInput) -> Result<InclusionResult, String> {
     }
 
     // Monte Carlo: analytical, and with the calibration scatter (excess).
-    let runs = monte_carlo(input, &m, &a, &w, &mix, &var, false);
+    let (runs, r_runs) = monte_carlo(input, &m, &a, &w, &mix, &var, false);
     let runs_excess = if input.channels.iter().any(|c| c.sensitivity_rel_sd > 0.0) {
-        monte_carlo(input, &m, &a, &w, &mix, &var, true)
+        monte_carlo(input, &m, &a, &w, &mix, &var, true).0
     } else {
         runs.clone()
     };
@@ -690,7 +701,13 @@ pub fn quantify(input: &InclusionInput) -> Result<InclusionResult, String> {
             let lod_cps = 3.29 * var_null.sqrt() + if dw > 0.0 { 2.71 / (n_m * dw) } else { 0.0 };
             let lod = if f.is_finite() && k[e] > 0.0 { f * lod_cps / k[e] } else { f64::NAN };
             let p = m.mix[e] - r * m.host[e];
-            let rel = |o: &Option<Vec<f64>>| o.as_ref().map_or(f64::NAN, |v| if c[e] != 0.0 { v[e] / c[e] - 1.0 } else { f64::NAN });
+            // the mixture's content: x·f·Qn, equal to x·c + (1 − x)·host of the host-interval solution
+            // (only the measured signal, so it holds with the sweep fit as well)
+            let mix_ppm = match (x, host_ppm[e]) {
+                (Some(x), Some(_)) if f.is_finite() && k[e] > 0.0 => x * f * m.mix[e] / k[e],
+                _ => f64::NAN,
+            };
+            let rel =|o: &Option<Vec<f64>>| o.as_ref().map_or(f64::NAN, |v| if c[e] != 0.0 { v[e] / c[e] - 1.0 } else { f64::NAN });
             InclusionValue {
                 channel: e,
                 element: ch.element.clone(),
@@ -702,6 +719,7 @@ pub fn quantify(input: &InclusionInput) -> Result<InclusionResult, String> {
                 host_share: if p != 0.0 { r * m.host[e] / p.abs() } else { f64::INFINITY },
                 host_ppm: host_ppm[e],
                 host_part_cps: r * m.host[e],
+                mix_ppm,
                 what_if_5pct: (rel(&c_scale), rel(&c_ref)),
             }
         })
@@ -717,7 +735,39 @@ pub fn quantify(input: &InclusionInput) -> Result<InclusionResult, String> {
             negative.join(", ")
         ));
     }
-    Ok(InclusionResult { r_host: r, x, values, warnings })
+    Ok(InclusionResult { r_host: r, r_host_2s: 2.0 * sd(&r_runs), x, values, warnings })
+}
+
+/// The host-amount scan: contents of the inclusion (µg/g, one list per given
+/// host amount R, channels in input order) when R is set by hand instead of
+/// being found, with the same scale (internal standard or sum of oxides) as
+/// the result: c = T·(Qn − R·Hn) / Σw(Qn − R·Hn), Qn and Hn the mixed and host
+/// signals over their sensitivities (the host-interval means; with the sweep
+/// fit the found amount gives about, not exactly, its result). Shows which
+/// elements stay stable and which swing with the host subtraction. A host
+/// amount that leaves nothing of the scale gives NaN.
+pub fn contents_at_host_amounts(input: &InclusionInput, amounts: &[f64]) -> Vec<Vec<f64>> {
+    let n = input.channels.len();
+    let m = means(input);
+    let a = assumed(input);
+    let w = scale_weights(input);
+    let k: Vec<f64> = input.channels.iter().map(|c| c.sensitivity).collect();
+    let qn: Vec<f64> = m.mix.iter().zip(&k).map(|(q, s)| q / s).collect();
+    let hn: Vec<f64> = m.host.iter().zip(&k).map(|(h, s)| h / s).collect();
+    // with a known x the scale is the internal standard's content in the inclusion
+    let aa: f64 = w.iter().zip(&qn).map(|(w, q)| w * q).sum();
+    let bb: f64 = w.iter().zip(&hn).map(|(w, h)| w * h).sum();
+    amounts
+        .iter()
+        .map(|r| {
+            let p = aa - r * bb;
+            if !(p > 0.0) || !r.is_finite() {
+                return vec![f64::NAN; n];
+            }
+            let f = a.scale / p;
+            qn.iter().zip(&hn).map(|(q, h)| f * (q - r * h)).collect()
+        })
+        .collect()
 }
 
 /// Starting contents of a granitic melt (µg/g), to be replaced by the EPMA
@@ -952,6 +1002,46 @@ pub fn mixing_line(points: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
     let s2 = points.iter().map(|p| (p.1 - a0 - b * p.0).powi(2)).sum::<f64>() / (nf - 2.0);
     let se1 = (s2 * (1.0 / nf + (1.0 - mx).powi(2) / sxx)).sqrt();
     Some((a0 + b, a0, 2.0 * se1))
+}
+
+/// The mixing line of one element across the inclusions of an assemblage.
+#[derive(Clone, Debug, Default)]
+pub struct AssemblageLine {
+    /// (x, content of the mixture in µg/g), one point per inclusion.
+    pub points: Vec<(f64, f64)>,
+    /// The line read at x = 1: the inclusion (µg/g).
+    pub inclusion: f64,
+    /// Its 2 SE from the scatter of the points about the line.
+    pub inclusion_2se: f64,
+    /// The line read at x = 0: the host (µg/g).
+    pub host_at_zero: f64,
+    /// Mean of the host contents measured in the host intervals (µg/g).
+    pub host_measured: f64,
+}
+
+/// The mixing line of one channel across the inclusions of an assemblage:
+/// every inclusion's mixed interval (host + inclusion as ablated together)
+/// against its inclusion share x, fitted by a straight line. All inclusions of
+/// one assemblage trapped the same melt or mineral, so their mixtures lie on
+/// one line from the host (x = 0) to the inclusion (x = 1) when x and the host
+/// subtraction are right (mass balance of a two-component mixture). Points off the line
+/// show an inclusion that differs (heterogeneous trapping, a trapped crystal)
+/// or a wrong x. Needs three inclusions with x and the host's own content.
+pub fn assemblage_line(results: &[&InclusionResult], channel: usize) -> Option<AssemblageLine> {
+    let mut points = Vec::new();
+    let mut hosts = Vec::new();
+    for r in results {
+        let Some(x) = r.x.filter(|x| *x > 0.0 && *x <= 1.0) else { continue };
+        let Some(v) = r.values.iter().find(|v| v.channel == channel) else { continue };
+        if v.mix_ppm.is_finite() {
+            points.push((x, v.mix_ppm));
+            if let Some(h) = v.host_ppm.filter(|h| h.is_finite()) {
+                hosts.push(h);
+            }
+        }
+    }
+    let (inclusion, host_at_zero, inclusion_2se) = mixing_line(&points)?;
+    Some(AssemblageLine { points, inclusion, inclusion_2se, host_at_zero, host_measured: mean(&hosts) })
 }
 
 #[cfg(test)]
@@ -1264,6 +1354,31 @@ mod tests {
         let mut empty = inp.clone();
         empty.channels[0].mix.clear();
         assert!(quantify(&empty).is_err());
+    }
+
+    #[test]
+    fn host_amount_scan_meets_the_result_and_swings_host_rich_elements() {
+        let s = melt_in_garnet();
+        let xs = profile(17, 0.25);
+        let mut rng = Rng::new(7);
+        let sig = s.signals(&xs, Some((&mut rng, 0.01)));
+        for (amount, scale) in [
+            (HostAmount::Reference { channel: s.idx("Al"), in_inclusion: Known::new(77_000.0, 3000.0) }, Scale::InternalStandard { channel: s.idx("K"), in_inclusion: Known::new(39_800.0, 2000.0) }),
+            (HostAmount::KnownX { x: 0.1, sd: 0.01 }, Scale::InternalStandard { channel: s.idx("Si"), in_inclusion: Known::new(340_000.0, 0.0) }),
+        ] {
+            let mut inp = input(sig.clone(), amount, scale, Some((s.idx("Si"), Known::new(173_000.0, 0.0))));
+            inp.mc_runs = 200;
+            let r = quantify(&inp).unwrap();
+            assert!(r.r_host_2s > 0.0 && r.r_host_2s < r.r_host, "R {} ± {}", r.r_host, r.r_host_2s);
+            let scan = contents_at_host_amounts(&inp, &[r.r_host, 1.1 * r.r_host, f64::INFINITY]);
+            for v in &r.values {
+                assert_close(scan[0][v.channel], v.ppm, 1e-9, &v.element);
+            }
+            // Yb (garnet-rich) swings much more than Rb (melt only)
+            let change = |e: &str| (scan[1][s.idx(e)] / scan[0][s.idx(e)] - 1.0).abs();
+            assert!(change("Yb") > 5.0 * change("Rb"), "Yb {} Rb {}", change("Yb"), change("Rb"));
+            assert!(scan[2].iter().all(|v| v.is_nan()));
+        }
     }
 
     #[test]

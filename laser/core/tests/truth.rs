@@ -34,7 +34,7 @@ fn ages_of_unknowns_are_recovered() {
     assert!(red.upb.is_some(), "{:?}", red.warnings);
     let stats_for = |name: &str| red.qa.groups.iter().find(|g| g.name == name).unwrap().clone();
     // Secondary reference and unknowns: within 1 % of truth.
-    for (name, truth) in [("Trebilcock", 272.0), ("Sample B", 615.0)] {
+    for (name, truth) in [("SYN-MNZ1", 272.0), ("Sample B", 615.0)] {
         let g = stats_for(name);
         let w = g.wm_a68.unwrap();
         assert!(
@@ -46,7 +46,7 @@ fn ages_of_unknowns_are_recovered() {
     let a = stats_for("Sample A");
     let w = a.wm_a76.unwrap();
     assert!((w.mean - 1850.0).abs() < 25.0, "Sample A 207/206: {}", w.mean);
-    let g = stats_for("Trebilcock");
+    let g = stats_for("SYN-MNZ1");
     let c = g.concordia.unwrap();
     assert!((c.age - 272.0).abs() / 272.0 < 0.012, "concordia {}", c.age);
 }
@@ -192,7 +192,7 @@ fn clean_secondary_reference_scatters_as_its_uncertainties_say() {
     for seed in [1, 2, 3, 4] {
         let s = demo_session(seed);
         let red = reduce(&s);
-        let g = red.qa.groups.iter().find(|g| g.name == "Trebilcock").unwrap();
+        let g = red.qa.groups.iter().find(|g| g.name == "SYN-MNZ1").unwrap();
         let c = g.concordia.as_ref().unwrap();
         let w68 = g.wm_a68.as_ref().unwrap();
         let w82 = g.wm_a82.as_ref().unwrap();

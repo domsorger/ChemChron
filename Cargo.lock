@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "arboard",
  "chemchron-core",
@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "calamine",
  "regex",
@@ -650,12 +650,13 @@ dependencies = [
 
 [[package]]
 name = "chemchron-laser"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chemchron-laser-core",
  "eframe",
  "egui",
  "egui_extras",
+ "egui_kittest",
  "image",
  "rfd",
  "serde",
@@ -664,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron-laser-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "hdf5-reader",
  "rust_xlsxwriter",

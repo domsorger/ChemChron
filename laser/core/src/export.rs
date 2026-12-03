@@ -310,6 +310,22 @@ pub fn inclusion_table(session: &Session, red: &Reduction) -> Option<Table> {
             }
         }
         rows.push(row);
+        // the mixing line across the assemblage, read at x = 1
+        let lines: Vec<Option<crate::drs::inclusion::AssemblageLine>> = channels.iter().map(|&c| crate::drs::inclusion::assemblage_line(&res, c)).collect();
+        if lines.iter().any(|l| l.is_some()) {
+            let mut row = vec![Cell::Text(format!("Mixing line of assemblage {name}")), Cell::Empty, Cell::Empty, Cell::Empty, Cell::Empty, Cell::Text(name.clone())];
+            row.extend(std::iter::repeat_n(Cell::Empty, 6));
+            row.push(Cell::Text(
+                "mixed intervals (host + inclusion) against x, straight line read at x = 1; 2s column: 2 SE of the line; LOD column: number of inclusions; host share column: the line at x = 0 (host)".into(),
+            ));
+            for l in &lines {
+                match l {
+                    Some(l) => row.extend([num(l.inclusion), num(l.inclusion_2se), Cell::Empty, Cell::Num(l.points.len() as f64), num(l.host_at_zero)]),
+                    None => row.extend(std::iter::repeat_n(Cell::Empty, 5)),
+                }
+            }
+            rows.push(row);
+        }
     }
     Some(Table { headers, rows })
 }

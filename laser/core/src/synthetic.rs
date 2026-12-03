@@ -74,12 +74,27 @@ pub struct Truth {
 }
 
 pub const NIST610_GLASS: &str = "NIST610";
+/// A synthetic monazite, concordant at 272 Ma, that exists only in the demo
+/// and the tests (a second reference material next to the primary).
+pub const SYN_MNZ: &str = "SYN-MNZ1";
+
+/// The synthetic monazite as a reference material.
+pub fn synthetic_monazite(d: &DecayConstants) -> refmat::ReferenceMaterial {
+    refmat::ReferenceMaterial {
+        name: SYN_MNZ.to_string(),
+        aliases: Vec::new(),
+        matrix: "Monazite".to_string(),
+        source: "Synthetic monazite of the demo, concordant at 272 Ma (simulation values).".to_string(),
+        confirmed: false,
+        values: refmat::ages(d, 272.0, 2.0, 272.0, 2.0, Some((272.0, 2.0))),
+    }
+}
 pub const NIST612_GLASS: &str = "NIST612";
 
 pub fn truths() -> Vec<Truth> {
     vec![
         Truth { name: "44069", age_ma: 424.9, u: 3200.0, th: 42000.0, f206: 0.0, pb_loss: 0.0, ree_factor: 1.0, ce: 230000.0 },
-        Truth { name: "Trebilcock", age_ma: 272.0, u: 1800.0, th: 60000.0, f206: 0.0, pb_loss: 0.0, ree_factor: 0.9, ce: 210000.0 },
+        Truth { name: SYN_MNZ, age_ma: 272.0, u: 1800.0, th: 60000.0, f206: 0.0, pb_loss: 0.0, ree_factor: 0.9, ce: 210000.0 },
         // verified secondaries of the U–Pb demo (Gonçalves et al. 2016, ID-TIMS)
         Truth { name: "MBA", age_ma: 507.7, u: 2500.0, th: 52000.0, f206: 0.0, pb_loss: 0.0, ree_factor: 1.0, ce: 220000.0 },
         Truth { name: "MDI", age_ma: 506.44, u: 2607.0, th: 88564.0, f206: 0.0, pb_loss: 0.0, ree_factor: 0.95, ce: 225000.0 },
@@ -156,7 +171,7 @@ fn plan_spots(part: DemoPart) -> Vec<Spot> {
     };
     let glass = |label: String, name: &'static str| Spot { label, truth: None, glass: name, f206: 0.0, pb_loss: 0.0, inclusion: false };
     let rm = |label: String, t: usize| Spot { label, truth: Some(t), glass: "", f206: 0.0, pb_loss: 0.0, inclusion: false };
-    let (primary, treb, mba, mdi, a, b) = (idx("44069"), idx("Trebilcock"), idx("MBA"), idx("MDI"), idx("Sample A"), idx("Sample B"));
+    let (primary, treb, mba, mdi, a, b) = (idx("44069"), idx(SYN_MNZ), idx("MBA"), idx("MDI"), idx("Sample A"), idx("Sample B"));
     for block in 0..6 {
         match part {
             DemoPart::Combined => {
@@ -167,7 +182,7 @@ fn plan_spots(part: DemoPart) -> Vec<Spot> {
                     spots.push(rm(next("44069"), primary));
                 }
                 for _ in 0..2 {
-                    spots.push(rm(next("Trebilcock"), treb));
+                    spots.push(rm(next(SYN_MNZ), treb));
                 }
             }
             DemoPart::UPb => {
@@ -244,6 +259,7 @@ pub fn demo_session_part(seed: u64, part: DemoPart) -> Session {
     }
     let d = DecayConstants::default();
     let mut rms = refmat::builtin(&d);
+    rms.push(synthetic_monazite(&d));
     // the demo's reference values are the known truth of the simulation
     let trusted: &[&str] = match part {
         DemoPart::UPb => &["44069", "MBA", "MDI"],
@@ -251,7 +267,8 @@ pub fn demo_session_part(seed: u64, part: DemoPart) -> Session {
         DemoPart::Combined => &[],
     };
     for m in rms.iter_mut() {
-        if trusted.contains(&m.name.as_str()) {
+        // by name or alternative name (MDI is an alias of MI506)
+        if trusted.iter().any(|t| m.name == *t || m.matches_label(t)) {
             m.confirmed = true;
         }
     }
@@ -383,7 +400,9 @@ fn synth_inputs(seed: u64, d: &DecayConstants, rms: &[crate::refmat::ReferenceMa
                     let keep = 1.0 - spot.pb_loss;
                     // a reference material gives its accepted ratios (also when they are
                     // not concordant), a sample those of its age
-                    let acc = |k: &str| refmat::find(rms, m.name).and_then(|r| r.get(k)).map(|v| v.value);
+                    let acc = |k: &str| {
+                        refmat::find(rms, m.name).or_else(|| rms.iter().find(|r| r.matches_label(m.name))).and_then(|r| r.get(k)).map(|v| v.value)
+                    };
                     let r68 = acc(crate::refmat::K_R68).unwrap_or(d.r68(age)) * keep * excess_68;
                     let r76 = acc(crate::refmat::K_R76).unwrap_or(d.r76(age));
                     let star206 = u_cps * r68 * frac_68 * dhf;

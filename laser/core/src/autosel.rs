@@ -73,7 +73,7 @@ fn split_tail_number(label: &str) -> Option<(&str, &str)> {
 /// Work out sample groups from labels. A trailing run number is dropped only
 /// where the labels show a series: "M44_1..M44_20" becomes M44 and
 /// "m01..m86" becomes m, while "KM03-72" and "KM03-73" stay apart and
-/// "NIST610" or "A27" keep their numbers.
+/// "NIST610" or "SYN27" keep their numbers.
 pub fn group_names(labels: &[String]) -> Vec<String> {
     group_names_known(labels, &|_| false)
 }
@@ -389,23 +389,23 @@ mod tests {
 
     #[test]
     fn element_names_group_into_series() {
-        let l = labels(&["M44_1", "M44_2", "M44_10", "MBA_1", "MBA_2", "MBA-7", "A27_1", "A27_2", "A27_3"]);
+        let l = labels(&["M44_1", "M44_2", "M44_10", "MBA_1", "MBA_2", "MBA-7", "SYN27_1", "SYN27_2", "SYN27_3"]);
         let g = group_names(&l);
         assert_eq!(g[0], "M44");
         assert_eq!(g[2], "M44");
         assert_eq!(g[3], "MBA");
-        assert_eq!(g[6], "A27");
+        assert_eq!(g[6], "SYN27");
     }
 
     #[test]
     fn log_comments_keep_material_names_and_series_collapse() {
-        let mut l = labels(&["M44", "MBA", "A27"]);
+        let mut l = labels(&["M44", "MBA", "SYN27"]);
         for i in 1..=12 {
             l.push(format!("m{i:02}"));
         }
         let g = group_names(&l);
         assert_eq!(g[0], "M44");
-        assert_eq!(g[2], "A27");
+        assert_eq!(g[2], "SYN27");
         assert_eq!(g[3], "m");
         assert_eq!(g[14], "m");
     }

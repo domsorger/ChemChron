@@ -974,7 +974,8 @@ fn the_demo_has_a_upb_and_a_trace_element_session_linked_to_epma() {
     // two verified secondaries next to the primary, both used for the excess
     let m = a.laser.red.upb.as_ref().unwrap();
     let r68 = m.ratio(RatioKind::R68).unwrap();
-    for n in ["MBA", "MDI"] {
+    // MI506 is the reference name (its spots are labelled with the alternative name MDI)
+    for n in ["MBA", "MI506"] {
         let st = r68.materials.iter().find(|x| x.name == n).unwrap_or_else(|| panic!("{n} in the session"));
         assert!(st.left_out.is_none(), "{n} used");
         assert!(a.laser.session.rms.iter().any(|r| r.name == n && r.confirmed), "{n} verified");

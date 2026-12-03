@@ -81,7 +81,10 @@ Each part also works on its own.
   known mass fraction, or sum of oxides; contents from EPMA by label or the
   sample's mean; uncertainties, detection limits with the host as background,
   warnings, assemblage means; presets for garnet, monazite, quartz, zircon,
-  plagioclase and apatite hosts.
+  plagioclase and apatite hosts; a host-amount scan (the inclusion
+  recalculated while more or less host is taken off); a mixing line across
+  the inclusions of an assemblage (mixtures against their inclusion share,
+  read at 100 % inclusion).
 - Quality page: secondary reference materials against their accepted values.
 
 **EPMA**

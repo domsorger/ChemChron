@@ -58,8 +58,9 @@ fn squash(s: &str) -> String {
         .collect()
 }
 
-/// Ratio values from a concordant age and its 2 sigma, in Ma.
-fn ages(
+/// Ratio values from a concordant age and its 2 sigma, in Ma (for synthetic
+/// materials of the demo and tests).
+pub fn ages(
     d: &DecayConstants,
     t68: f64,
     u68: f64,
@@ -84,139 +85,31 @@ fn ages(
     v
 }
 
-/// A monazite reference material with its accepted values.
-fn lab(name: &str, aliases: &[&str], source: &str, values: BTreeMap<String, RmValue>) -> ReferenceMaterial {
-    ReferenceMaterial {
-        name: name.to_string(),
-        aliases: aliases.iter().map(|s| s.to_string()).collect(),
-        matrix: "Monazite".to_string(),
-        source: source.to_string(),
-        confirmed: true,
-        values,
-    }
-}
+/// The bundled reference list of the program (`assets/reference_materials.json`):
+/// published materials only, each with its literature source. The laser part
+/// takes its starting set from there, so both parts have the same values.
+pub const BUNDLED_LIST: &str = include_str!("../../../assets/reference_materials.json");
 
-const CHECK: &str = "Check against your certificate.";
-
-fn glass(name: &str, aliases: &[&str], rows: &[(&str, f64)]) -> ReferenceMaterial {
-    ReferenceMaterial {
-        name: name.to_string(),
-        aliases: aliases.iter().map(|s| s.to_string()).collect(),
-        matrix: "Glass".to_string(),
-        source: format!("Jochum et al. (2011) Geostand. Geoanal. Res. 35. {CHECK}"),
-        confirmed: false,
-        values: rows
-            .iter()
-            .map(|(k, v)| (k.to_string(), RmValue { value: *v, unc2s: 0.0 }))
-            .collect(),
-    }
-}
-
-/// The small starting set of reference materials.
-pub fn builtin(d: &DecayConstants) -> Vec<ReferenceMaterial> {
-    let geo = |name: &str, aliases: &[&str], matrix: &str, cite: &str, values| ReferenceMaterial {
-        name: name.to_string(),
-        aliases: aliases.iter().map(|s| s.to_string()).collect(),
-        matrix: matrix.to_string(),
-        source: format!("{cite}. {CHECK}"),
-        confirmed: false,
-        values,
+/// The starting set of reference materials: the laser values of every entry of
+/// the bundled list that has them, never confirmed (each lab checks them).
+pub fn builtin(_d: &DecayConstants) -> Vec<ReferenceMaterial> {
+    let Ok(serde_json::Value::Object(sections)) = serde_json::from_str::<serde_json::Value>(BUNDLED_LIST) else {
+        return Vec::new();
     };
-    vec![
-        glass(
-            "NIST610",
-            &["NIST 610", "SRM610", "SRM 610", "610"],
-            &[
-                ("P", 413.0), ("Ca", 81500.0), ("Si", 327000.0), ("Ti", 452.0), ("Sr", 515.5),
-                ("Y", 462.0), ("Zr", 448.0), ("Nb", 465.0), ("Ba", 453.0), ("La", 440.0),
-                ("Ce", 453.0), ("Pr", 448.0), ("Nd", 430.0), ("Sm", 453.0), ("Eu", 447.0),
-                ("Gd", 449.0), ("Tb", 437.0), ("Dy", 437.0), ("Ho", 449.0), ("Er", 455.0),
-                ("Tm", 435.0), ("Yb", 450.0), ("Lu", 439.0), ("Hf", 435.0), ("Ta", 446.0),
-                ("Pb", 426.0), ("Th", 457.2), ("U", 461.5),
-            ],
-        ),
-        glass(
-            "NIST612",
-            &["NIST 612", "SRM612", "SRM 612", "612"],
-            &[
-                ("P", 46.6), ("Ca", 85300.0), ("Si", 337000.0), ("Ti", 44.0), ("Sr", 78.4),
-                ("Y", 38.3), ("Zr", 37.9), ("Nb", 38.9), ("Ba", 39.3), ("La", 35.8),
-                ("Ce", 38.4), ("Pr", 37.9), ("Nd", 35.5), ("Sm", 37.7), ("Eu", 35.0),
-                ("Gd", 36.7), ("Tb", 36.0), ("Dy", 36.0), ("Ho", 38.0), ("Er", 38.0),
-                ("Tm", 36.0), ("Yb", 39.0), ("Lu", 36.9), ("Hf", 36.7), ("Ta", 37.6),
-                ("Pb", 38.57), ("Th", 37.79), ("U", 37.38),
-            ],
-        ),
-        lab(
-            "44069",
-            &["M44", "M44069", "Mnz44069"],
-            "Aleinikoff et al. (2006); 208Pb/232Th calculated as concordant at 425 Ma.",
-            {
-                let mut v = ages(d, 425.0, 0.4, 425.0, 1.0, Some((425.0, 2.0)));
-                for (key, value) in [(K_R68, 0.06811), (K_R75, 0.51948), (K_R76, 0.0553)] {
-                    v.insert(key.to_string(), RmValue { value, unc2s: 0.0 });
+    let mut out: Vec<ReferenceMaterial> = Vec::new();
+    for entries in sections.values() {
+        let Some(entries) = entries.as_object() else { continue };
+        for e in entries.values() {
+            let Some(laser) = e.get("laser") else { continue };
+            if let Ok(mut m) = serde_json::from_value::<ReferenceMaterial>(laser.clone()) {
+                m.confirmed = false;
+                if !out.iter().any(|x| x.name == m.name) {
+                    out.push(m);
                 }
-                v
-            },
-        ),
-        lab(
-            "MBA",
-            &[],
-            "Gonçalves et al. (2016), 507.7 Ma.",
-            [
-                (K_R68, 0.08294, 0.00021),
-                (K_R75, 0.6487, 0.0021),
-                (K_R76, 0.056723, 0.000051),
-                (K_R82, 0.02464, 0.00084),
-            ]
-            .iter()
-            .map(|(k, v, u)| (k.to_string(), RmValue { value: *v, unc2s: *u }))
-            .collect(),
-        ),
-        lab(
-            "MDI",
-            &["MI506"],
-            "Gonçalves et al. (2016) Chem. Geol.: Itambé ID-TIMS weighted means; best age 506.44 ± 0.73 Ma.",
-            [(K_R68, 0.082628, 0.000087), (K_R75, 0.6467, 0.0012), (K_R76, 0.05675, 0.000024)]
-                .iter()
-                .map(|(k, v, u)| (k.to_string(), RmValue { value: *v, unc2s: *u }))
-                .collect(),
-        ),
-        lab(
-            "A27",
-            &["A276"],
-            "Meriläinen (1976); ratios calculated as concordant at 1911 Ma.",
-            ages(d, 1911.0, 0.0, 1911.0, 0.0, None),
-        ),
-        geo(
-            "Trebilcock",
-            &["Treb"],
-            "Monazite",
-            "Tomascak et al. 1996; concordant age assumed",
-            ages(d, 272.0, 2.0, 272.0, 2.0, Some((272.0, 2.0))),
-        ),
-        geo(
-            "91500",
-            &["Z91500", "Zr91500"],
-            "Zircon",
-            "Wiedenbeck et al. 1995",
-            ages(d, 1062.4, 0.4, 1065.4, 0.3, None),
-        ),
-        geo(
-            "GJ-1",
-            &["GJ1"],
-            "Zircon",
-            "Jackson et al. 2004",
-            ages(d, 600.7, 1.1, 608.5, 0.4, None),
-        ),
-        geo(
-            "Plesovice",
-            &["Ple", "Pl"],
-            "Zircon",
-            "Slama et al. 2008",
-            ages(d, 337.13, 0.37, 337.13, 1.0, None),
-        ),
-    ]
+            }
+        }
+    }
+    out
 }
 
 pub fn find<'a>(db: &'a [ReferenceMaterial], name: &str) -> Option<&'a ReferenceMaterial> {
@@ -282,11 +175,29 @@ mod tests {
     }
 
     #[test]
+    fn the_starting_set_is_the_bundled_list() {
+        let db = builtin(&DecayConstants::default());
+        // only the published materials of the bundled list, each with its source, none confirmed
+        assert!(db.len() >= 25, "{}", db.len());
+        assert!(db.iter().all(|m| !m.confirmed));
+        assert!(db.iter().all(|m| !m.source.is_empty()));
+        assert!(db.iter().all(|m| BUNDLED_LIST.contains(&format!("\"name\": \"{}\"", m.name))));
+        // Trebilcock with its published, reversely discordant values (not concordant at 272 Ma)
+        let t = find(&db, "Trebilcock").unwrap();
+        assert!((t.get(K_R68).unwrap().value - 0.04439).abs() < 1e-9);
+        // MI506 is also found by its alternative name
+        assert!(find(&db, "MI506").unwrap().matches_label("MDI"));
+        for need in ["TS-Mnz", "Diamantina", "GJ-1", "FC1", "NIST610", "NIST612", "NIST614", "NIST616"] {
+            assert!(find(&db, need).is_some(), "{need}");
+        }
+    }
+
+    #[test]
     fn csv_import_adds_a_lab_value_and_marks_it_confirmed() {
         let mut db = Vec::new();
         let n = merge_csv(
             &mut db,
-            "material,quantity,value,unc2s\nA27,206Pb/238U,0.0680,0.0004,Lab sheet 2025\nA27,U,5000,100\n",
+            "material,quantity,value,unc2s\nSYN-LAB1,206Pb/238U,0.0680,0.0004,Lab sheet 2025\nSYN-LAB1,U,5000,100\n",
         )
         .unwrap();
         assert_eq!(n, 2);
@@ -297,7 +208,7 @@ mod tests {
     #[test]
     fn csv_import_reports_a_bad_number_with_its_line() {
         let mut db = Vec::new();
-        let e = merge_csv(&mut db, "material,quantity,value\nA27,206Pb/238U,abc\nA27,U,5000\n").unwrap_err();
+        let e = merge_csv(&mut db, "material,quantity,value\nSYN-LAB1,206Pb/238U,abc\nSYN-LAB1,U,5000\n").unwrap_err();
         assert!(e.contains("Line 2"), "{e}");
     }
 }

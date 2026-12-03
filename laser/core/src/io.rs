@@ -741,7 +741,7 @@ mod tests {
 
     #[test]
     fn element_file_reads_clock_and_columns() {
-        let p = parse_fin2(FIN2, Path::new("A27_1.FIN2")).unwrap();
+        let p = parse_fin2(FIN2, Path::new("SYN1_1.FIN2")).unwrap();
         assert_eq!(p.names, ["Pb206", "U238"]);
         assert_eq!(p.time.len(), 3);
         assert!((p.columns[1][1] - 785.3).abs() < 1e-9);

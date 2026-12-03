@@ -21,13 +21,14 @@ fn element_session_with_esi_log() {
     };
     assert_eq!(count("M44"), 20);
     assert_eq!(count("MBA"), 10);
-    assert_eq!(count("A27"), 10);
+    // the lab's own third reference material (10 spots) is not in the bundled list
+    let own = s.groups.iter().find(|g| !["M44", "MBA", "m"].contains(&g.name.as_str()) && s.selections.iter().filter(|x| x.group == g.id).count() == 10).expect("the lab's own reference group");
     assert_eq!(count("m"), 86);
     let m44 = s.groups.iter().find(|g| g.name == "M44").unwrap();
     assert_eq!(m44.rm.as_deref(), Some("44069"));
     assert!(s.selections.iter().any(|x| x.label == "M44_20"), "repeated log names are numbered");
     assert_eq!(s.groups.iter().find(|g| g.name == "MBA").unwrap().rm.as_deref(), Some("MBA"));
-    assert_eq!(s.groups.iter().find(|g| g.name == "A27").unwrap().rm.as_deref(), Some("A27"));
+    assert!(own.rm.is_none(), "only published materials are built in");
     assert_eq!(s.settings.upb.primary_group, Some(m44.id));
     let red = reduce(&s);
     let g = red.qa.groups.iter().find(|g| g.name == "M44").unwrap();

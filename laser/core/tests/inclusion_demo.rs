@@ -154,3 +154,43 @@ fn spread_over_seeds() {
         println!("{e}: {}", line.join("; "));
     }
 }
+
+/// The inclusions of one demo assemblage and their results.
+fn assemblage(s: &Session, red: &chemchron_laser_core::drs::Reduction, name: &str) -> Vec<chemchron_laser_core::drs::inclusion::InclusionResult> {
+    s.selections
+        .iter()
+        .zip(&red.selections)
+        .filter(|(sel, _)| sel.inclusion.as_ref().is_some_and(|i| i.assemblage == name))
+        .map(|(_, r)| r.inclusion.clone().unwrap().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_mixing_line_across_an_assemblage_reads_the_melt() {
+    use chemchron_laser_core::drs::inclusion::assemblage_line;
+    let s = demo::session(1);
+    let red = reduce(&s);
+    let res = assemblage(&s, &red, &format!("{} glassy", demo::GARNET));
+    assert_eq!(res.len(), 3);
+    // the mixture's content is the mass balance of the host-interval solution
+    let plain = &res[0];
+    for v in &plain.values {
+        let x = plain.x.unwrap();
+        let expected = x * v.ppm + (1.0 - x) * v.host_ppm.unwrap();
+        assert!((v.mix_ppm - expected).abs() <= 1e-6 * expected.abs().max(1.0), "{}: {} against {expected}", v.element, v.mix_ppm);
+    }
+    let refs: Vec<&_> = res.iter().collect();
+    let channel = |e: &str| plain.values.iter().find(|v| v.element == e).unwrap().channel;
+    for e in ["Na", "K", "Rb", "Ba"] {
+        let line = assemblage_line(&refs, channel(e)).expect("three inclusions");
+        assert_eq!(line.points.len(), 3);
+        let f = line.inclusion / truth(&MELT, e);
+        println!("{e}: line {:.3} of the truth ± {:.3}, host at 0 {:.3} measured {:.3}", f, line.inclusion_2se / truth(&MELT, e), line.host_at_zero, line.host_measured);
+        assert!((f - 1.0).abs() < 0.2, "{e}: the line gives {f:.3} of the truth");
+    }
+    // Si: the line at x = 0 meets the garnet's own Si (its host standard)
+    let si = assemblage_line(&refs, channel("Si")).unwrap();
+    assert!((si.host_at_zero / si.host_measured - 1.0).abs() < 0.05, "Si host {} against {}", si.host_at_zero, si.host_measured);
+    // fewer than three inclusions: no line
+    assert!(assemblage_line(&refs[..2], channel("Rb")).is_none());
+}

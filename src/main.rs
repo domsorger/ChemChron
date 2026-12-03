@@ -90,6 +90,7 @@ fn main() -> eframe::Result {
         std::process::exit(update_settings(&args));
     }
     if args.screenshot.is_some() || args.tour.is_some() {
+        use_settings_copy();
         let secs = if args.tour.is_some() { 900 } else { 240 };
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(secs));
@@ -168,6 +169,26 @@ fn main() -> eframe::Result {
             Ok(Box::new(a))
         }),
     )
+}
+
+/// Pictures (--screenshot, --screenshot-tour) work on a copy of the lab
+/// settings in the temporary folder, so taking them never rewrites the lab's
+/// own settings or adds the demo's sample groups to them.
+fn use_settings_copy() {
+    let from = chemchron_core::settings::config_dir();
+    let to = std::env::temp_dir().join(format!("chemchron-pictures-{}", std::process::id())).join("option_data");
+    if std::fs::create_dir_all(&to).is_err() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(&from) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_file() {
+                let _ = std::fs::copy(&p, to.join(e.file_name()));
+            }
+        }
+    }
+    std::env::set_var("CHEMCHRON_CONFIG_DIR", &to);
 }
 
 /// Takes over the settings of another settings folder and merges reference-material files into the lab list.

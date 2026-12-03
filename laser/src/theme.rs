@@ -192,7 +192,16 @@ pub fn segmented<V: PartialEq + Copy>(ui: &mut Ui, t: &Theme, value: &mut V, opt
 /// by a click (a second click hides it), so the pages stay uncluttered.
 pub fn info(ui: &mut Ui, t: &Theme, text: &str) {
     let id = ui.make_persistent_id(("info", text));
-    let open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    let mut open = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+    // the screenshot tour can ask for the first explanation of a page to be shown open
+    if !open && ui.data(|d| d.get_temp::<bool>(egui::Id::NULL.with("tour_open_first_info")).unwrap_or(false)) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        let first_this_pass = ui.data(|d| d.get_temp::<u64>(egui::Id::NULL.with("tour_open_first_info_pass"))) != Some(pass);
+        if first_this_pass {
+            ui.data_mut(|d| d.insert_temp(egui::Id::NULL.with("tour_open_first_info_pass"), pass));
+            open = true;
+        }
+    }
     let button = egui::Button::new(RichText::new("?").color(if open { t.on_accent } else { t.dim }).size(11.5).strong())
         .fill(if open { t.accent } else { t.raised })
         .small();

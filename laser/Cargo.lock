@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron-laser"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chemchron-laser-core",
  "eframe",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron-laser-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "hdf5-reader",
  "rust_xlsxwriter",

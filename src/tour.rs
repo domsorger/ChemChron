@@ -22,7 +22,21 @@ pub enum Shot {
     GarnetTernary,
     /// About > Inclusions.
     HelpInclusions,
+    /// A Combined results page with its "Colours" window open (true: the
+    /// profile colours on Profiles, false: the group colours on the REE diagram).
+    Colours(bool),
+    /// A Combined results page with its first "?" explanation open.
+    InfoCombine(crate::combine::Page),
+    /// A laser page with its first "?" explanation open.
+    InfoLaser(chemchron_laser::app::Page),
+    /// The inclusion's host-amount scan, with more host taken off than found.
+    HostScan,
+    /// The mixing line across the inclusion's assemblage.
+    MixingLine,
 }
+
+/// The flag that keeps the first "?" explanation of a page open (see `theme::info`).
+pub const OPEN_FIRST_INFO: &str = "tour_open_first_info";
 
 pub struct Tour {
     pub dir: PathBuf,
@@ -79,6 +93,12 @@ pub fn plan() -> Vec<(String, Shot)> {
     v.push(("epma_garnet_glass".into(), Shot::EpmaGarnet));
     v.push(("combined_garnet_ternary".into(), Shot::GarnetTernary));
     v.push(("about_inclusions".into(), Shot::HelpInclusions));
+    v.push(("combined_profiles_colours".into(), Shot::Colours(true)));
+    v.push(("combined_ree_colours".into(), Shot::Colours(false)));
+    v.push(("combined_profiles_explanation".into(), Shot::InfoCombine(C::Profiles)));
+    v.push(("inclusion_host_scan".into(), Shot::HostScan));
+    v.push(("inclusion_mixing_line".into(), Shot::MixingLine));
+    v.push(("laser_corrections_explanation".into(), Shot::InfoLaser(chemchron_laser::app::Page::Corrections)));
     v
 }
 
@@ -95,7 +115,12 @@ fn open_session(app: &mut ChemApp, part: &str) {
 pub fn start(app: &mut ChemApp, dir: PathBuf) {
     let mut steps = Vec::new();
     for dark in [true, false] {
+        // CHEMCHRON_TOUR_ONLY=<part of a name> takes only those pictures
+        let only = std::env::var("CHEMCHRON_TOUR_ONLY").unwrap_or_default();
         for (k, (n, s)) in plan().into_iter().enumerate() {
+            if !n.contains(only.as_str()) {
+                continue;
+            }
             steps.push((format!("{}{:02}_{n}_{}", if dark { "a" } else { "b" }, k + 1, if dark { "dark" } else { "light" }), s, dark));
         }
     }
@@ -105,6 +130,13 @@ pub fn start(app: &mut ChemApp, dir: PathBuf) {
 pub fn apply(app: &mut ChemApp, s: Shot, dark: bool) {
     app.dark = dark;
     app.help_open = false;
+    app.laser.signal.show_host_scan = matches!(s, Shot::HostScan);
+    app.laser.signal.host_scan = if matches!(s, Shot::HostScan) { 1.2 } else { 1.0 };
+    app.laser.signal.show_mixing = matches!(s, Shot::MixingLine);
+    if matches!(s, Shot::MixingLine) {
+        app.laser.signal.mix_element = "Rb85".into();
+    }
+    let s = if matches!(s, Shot::HostScan | Shot::MixingLine) { Shot::Inclusion(chemchron_laser::app::Page::Signal) } else { s };
     match s {
         Shot::Inclusion(p) => {
             app.part = Part::Laser;
@@ -143,6 +175,20 @@ pub fn apply(app: &mut ChemApp, s: Shot, dark: bool) {
             app.help_open = true;
             app.help_topic = 2;
         }
+        Shot::Colours(profiles) => {
+            app.part = Part::Combine;
+            app.combine.page = if profiles { crate::combine::Page::Profiles } else { crate::combine::Page::Ree };
+        }
+        Shot::InfoCombine(p) => {
+            app.part = Part::Combine;
+            app.combine.page = p;
+        }
+        Shot::InfoLaser(p) => {
+            open_session(app, "U–Pb");
+            app.part = Part::Laser;
+            app.laser.page = p;
+        }
+        Shot::HostScan | Shot::MixingLine => {}
         Shot::Laser(p) => {
             open_session(app, "U–Pb");
             app.epma.comp_table.search.clear();
@@ -182,6 +228,18 @@ pub fn drive(app: &mut ChemApp, ctx: &egui::Context) -> bool {
     let (name, shot, dark) = tour.steps[tour.at].clone();
     if tour.frames == 0 {
         apply(app, shot, dark);
+        // open (or close again) the windows and explanations this picture shows
+        let colours = match shot {
+            Shot::Colours(true) => Some("cc_profile_colour"),
+            Shot::Colours(false) => Some(crate::combine_plots::COLOUR_CHANGE),
+            _ => None,
+        };
+        ctx.data_mut(|d| {
+            for key in ["cc_profile_colour", crate::combine_plots::COLOUR_CHANGE] {
+                d.insert_temp(egui::Id::NULL.with(("colour_window_open", key)), colours == Some(key));
+            }
+            d.insert_temp(egui::Id::NULL.with(OPEN_FIRST_INFO), matches!(shot, Shot::InfoCombine(_) | Shot::InfoLaser(_)));
+        });
     }
     tour.frames += 1;
     if tour.frames == 30 && tour.pending.is_none() {

@@ -5,9 +5,9 @@
 
 use crate::app::TraceApp;
 use crate::theme::{self, form_row, section, tag};
-use chemchron_laser_core::drs::inclusion::{preset, InclusionResult, PRESET_HOSTS};
+use chemchron_laser_core::drs::inclusion::{assemblage_line, assemblage_mean, contents_at_host_amounts, input_for, preset, InclusionResult, PRESET_HOSTS};
 use chemchron_laser_core::model::*;
-use egui::{RichText, Ui};
+use egui::{FontId, Pos2, RichText, Shape, Stroke, Ui};
 
 /// A channel picker.
 fn channel_combo(ui: &mut Ui, id: &str, value: &mut String, names: &[String]) -> bool {
@@ -388,6 +388,328 @@ impl TraceApp {
             self.session.selections[index].inclusion = Some(s);
         }
         changed
+    }
+}
+
+impl TraceApp {
+    /// The host-amount scan: the inclusion recalculated while the subtracted
+    /// host amount is varied by hand, the REE pattern drawn against the one of
+    /// the found amount with the range its uncertainty allows shaded, and every
+    /// element's change listed, so you see which elements stay stable.
+    pub fn host_scan(&mut self, ui: &mut Ui, index: usize) {
+        let t = self.theme();
+        let sel = self.session.selections[index].clone();
+        let Some(setup) = sel.inclusion.as_ref() else { return };
+        let Some(Ok(res)) = self.red.result_for(sel.id).and_then(|r| r.inclusion.clone()) else { return };
+        let Ok((input, _)) = input_for(&self.session, &self.red, &sel, setup) else { return };
+        let r0 = res.r_host;
+        if !(r0 > 0.0) {
+            return;
+        }
+        let r2 = if res.r_host_2s.is_finite() { res.r_host_2s } else { 0.0 };
+        let mut k = self.signal.host_scan;
+        if self.signal.show_host_scan {
+            ui.scroll_to_cursor(Some(egui::Align::Min));
+        }
+        section(ui, &t, "Host-amount scan", |ui| {
+            crate::theme::info(ui, &t, "Take off more or less host than was found and see how the inclusion changes: elements the host hardly holds stay put, host-rich ones swing. Solid grey: the result; coloured: the chosen amount; shaded: the range of the found amount ± 2s. Only for looking: the result keeps the found amount.");
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Host taken off (× found)").color(t.dim));
+                if ui.small_button("Found").clicked() {
+                    k = 1.0;
+                }
+            });
+            // the slider fits the (often narrow) column, its value box beside it
+            ui.spacing_mut().slider_width = (ui.available_width() - 70.0).max(80.0);
+            ui.add(egui::Slider::new(&mut k, 0.5..=1.5).step_by(0.01).fixed_decimals(2));
+            ui.label(
+                RichText::new(format!(
+                    "R = {} (found {} ± {} 2s: {:.0}–{:.0} %)",
+                    theme::fmt_sig(k * r0, 3),
+                    theme::fmt_sig(r0, 3),
+                    theme::fmt_sig(r2, 2),
+                    100.0 * (r0 - r2) / r0,
+                    100.0 * (r0 + r2) / r0
+                ))
+                .color(t.dim)
+                .size(11.5),
+            );
+            let scan = contents_at_host_amounts(&input, &[r0, k * r0, r0 - r2, r0 + r2]);
+            let names: Vec<String> = input.channels.iter().map(|c| c.element.clone()).collect();
+            // REE (and Y between Dy and Ho) of the inclusion, normalised to CI chondrite
+            let ree: Vec<(usize, &str, f64)> = super::elements::CHONDRITE
+                .iter()
+                .filter_map(|(e, c)| names.iter().position(|n| n == e).map(|j| (j, *e, *c)))
+                .collect();
+            if ree.len() >= 2 {
+                let norm = |row: usize, j: usize, c: f64| scan[row][j] / c;
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for row in 0..4 {
+                    for (j, _, c) in &ree {
+                        let v = norm(row, *j, *c);
+                        if v > 0.0 && v.is_finite() {
+                            lo = lo.min(v);
+                            hi = hi.max(v);
+                        }
+                    }
+                }
+                if lo.is_finite() {
+                    let (_, painter, rect) = crate::plot::allocate(ui, egui::vec2(ui.available_width(), 190.0));
+                    let f = crate::plot::Frame2 {
+                        rect,
+                        x: (-0.5, ree.len() as f64 - 0.5),
+                        y: (10f64.powf((lo.log10() - 0.03).floor()), 10f64.powf((hi.log10() + 0.03).ceil())),
+                        log_y: true,
+                    };
+                    crate::plot::axes(&painter, &t, &f, "", "Inclusion / chondrite");
+                    painter.rect_filled(
+                        egui::Rect::from_min_max(Pos2::new(rect.left() - 6.0, rect.bottom() + 1.0), Pos2::new(rect.right() + 6.0, rect.bottom() + 19.0)),
+                        0,
+                        t.panel,
+                    );
+                    for (i, (_, e, _)) in ree.iter().enumerate() {
+                        painter.text(Pos2::new(f.px(i as f64), rect.bottom() + 5.0), egui::Align2::CENTER_TOP, *e, FontId::proportional(11.0), t.dim);
+                    }
+                    let clip = painter.with_clip_rect(rect);
+                    let pt = |row: usize, i: usize| -> Option<Pos2> {
+                        let (j, _, c) = ree[i];
+                        let v = norm(row, j, c);
+                        (v > 0.0 && v.is_finite()).then(|| f.pos(i as f64, v))
+                    };
+                    // the range of the found amount ± 2s, segment by segment
+                    let band = t.accent.linear_multiply(0.18);
+                    for i in 0..ree.len().saturating_sub(1) {
+                        if let (Some(a), Some(b), Some(c), Some(d)) = (pt(2, i), pt(2, i + 1), pt(3, i + 1), pt(3, i)) {
+                            clip.add(Shape::convex_polygon(vec![a, b, c, d], band, Stroke::NONE));
+                        }
+                    }
+                    for (row, color, width) in [(0, t.dim, 1.5), (1, t.accent, 2.0)] {
+                        // gaps where a value is zero or negative
+                        let mut run: Vec<Pos2> = Vec::new();
+                        for i in 0..=ree.len() {
+                            match (i < ree.len()).then(|| pt(row, i)).flatten() {
+                                Some(p) => {
+                                    run.push(p);
+                                    clip.circle_filled(p, 2.5, color);
+                                }
+                                None => {
+                                    if run.len() >= 2 {
+                                        clip.add(Shape::line(std::mem::take(&mut run), Stroke::new(width, color)));
+                                    }
+                                    run.clear();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // every element: the result, at the chosen amount, and the change
+            egui::ScrollArea::vertical().id_salt("host_scan_values").max_height(200.0).show(ui, |ui| {
+                egui::Grid::new("host_scan_grid").num_columns(4).spacing([10.0, 1.0]).striped(true).show(ui, |ui| {
+                    for h in ["Element", "Result", "At this amount", "Change"] {
+                        ui.label(RichText::new(h).color(t.dim).size(11.5));
+                    }
+                    ui.end_row();
+                    for (j, name) in names.iter().enumerate() {
+                        let (a, b) = (scan[0][j], scan[1][j]);
+                        ui.label(RichText::new(name).size(12.0));
+                        ui.label(RichText::new(theme::fmt_sig(a, 4)).size(12.0));
+                        ui.label(RichText::new(if b.is_finite() { theme::fmt_sig(b, 4) } else { "–".into() }).size(12.0));
+                        let ch = if a != 0.0 { 100.0 * (b / a - 1.0) } else { f64::NAN };
+                        let text = if ch.is_finite() { format!("{ch:+.1} %") } else { "–".into() };
+                        ui.label(RichText::new(text).size(11.5).color(if ch.abs() > 20.0 { t.warn } else { t.dim }));
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+        self.signal.host_scan = k;
+    }
+}
+
+impl TraceApp {
+    /// The mixing line across the inclusion's assemblage: the mixed interval of
+    /// every inclusion of the assemblage (host + inclusion as ablated) against
+    /// its inclusion share x, one element at a time, with the straight line
+    /// through them read at x = 1 (the inclusion) and x = 0 (the host); below,
+    /// every element's line value beside the mean of the single inclusions.
+    pub fn mixing_line_section(&mut self, ui: &mut Ui, index: usize) {
+        let t = self.theme();
+        let sel = &self.session.selections[index];
+        let Some(name) = sel.inclusion.as_ref().map(|i| i.assemblage.trim().to_string()) else { return };
+        if name.is_empty() {
+            return;
+        }
+        let this_id = sel.id;
+        // the inclusions of the assemblage: (label, is this one, result)
+        let members: Vec<(String, bool, InclusionResult)> = self
+            .session
+            .selections
+            .iter()
+            .filter(|s| !s.excluded && s.inclusion.as_ref().is_some_and(|i| i.assemblage.trim() == name))
+            .filter_map(|s| {
+                let r = self.red.result_for(s.id)?.inclusion.clone()?.ok()?;
+                Some((s.label.clone(), s.id == this_id, r))
+            })
+            .collect();
+        let top = ui.cursor().top();
+        let results: Vec<&InclusionResult> = members.iter().map(|m| &m.2).collect();
+        // channels in the order of the session, with their names
+        let names: Vec<String> = self.session.inputs.channels.iter().map(|c| c.name.clone()).collect();
+        let mut channels: Vec<usize> = members.iter().flat_map(|m| m.2.values.iter().map(|v| v.channel)).collect();
+        channels.sort_unstable();
+        channels.dedup();
+        let lines: Vec<(usize, Option<chemchron_laser_core::drs::inclusion::AssemblageLine>)> = channels.iter().map(|c| (*c, assemblage_line(&results, *c))).collect();
+        let mut chosen = self.signal.mix_element.clone();
+        section(ui, &t, &format!("Mixing line: assemblage {name}"), |ui| {
+            crate::theme::info(ui, &t, "Every inclusion of the assemblage as it was ablated (host + inclusion together, in µg/g) against its inclusion share x. Inclusions that trapped the same melt or mineral lie on one straight line from the host (x = 0) to the inclusion (x = 1): the line read at x = 1 is the assemblage's composition, found without trusting any single host subtraction. A point off the line is an inclusion that differs (another melt, a trapped crystal) or has a wrong x. Hollow circles at x = 1: the single inclusions' own results. Needs three inclusions with x, i.e. with the host's own content (host standard) set.");
+            let usable = members.iter().filter(|m| m.2.x.is_some()).count();
+            if usable < 3 {
+                ui.label(
+                    RichText::new(format!(
+                        "{} inclusion{} of this assemblage with an inclusion share x: the line needs at least three (and the host standard set in each).",
+                        usable,
+                        if usable == 1 { "" } else { "s" }
+                    ))
+                    .color(t.dim)
+                    .size(11.5),
+                );
+                return;
+            }
+            let fitted: Vec<usize> = lines.iter().filter(|l| l.1.is_some()).map(|l| l.0).collect();
+            if fitted.is_empty() {
+                ui.label(RichText::new("No element has three usable points.").color(t.dim).size(11.5));
+                return;
+            }
+            let label_of = |c: usize| names.get(c).cloned().unwrap_or_default();
+            // a first element the host hardly holds: the line is then best seen
+            let current = names.iter().position(|n| *n == chosen).filter(|c| fitted.contains(c)).unwrap_or_else(|| {
+                ["Rb", "Ba", "Cs", "La", "Th", "U", "K", "Na"]
+                    .iter()
+                    .find_map(|e| fitted.iter().copied().find(|c| self.session.inputs.channels[*c].isotope.as_ref().is_some_and(|i| i.element == *e)))
+                    .unwrap_or(fitted[0])
+            });
+            chosen = label_of(current);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Element").color(t.dim));
+                egui::ComboBox::from_id_salt("mix_element").selected_text(chosen.clone()).width(90.0).show_ui(ui, |ui| {
+                    for c in &fitted {
+                        let n = label_of(*c);
+                        if ui.selectable_label(n == chosen, &n).clicked() {
+                            chosen = n;
+                        }
+                    }
+                });
+            });
+            let current = names.iter().position(|n| *n == chosen).unwrap_or(current);
+            let Some(line) = lines.iter().find(|l| l.0 == current).and_then(|l| l.1.clone()) else { return };
+            // the points with their inclusion, and each inclusion's own result at x = 1
+            let pts: Vec<(f64, f64, &str, bool)> = members
+                .iter()
+                .filter_map(|(label, me, r)| {
+                    let x = r.x?;
+                    let v = r.values.iter().find(|v| v.channel == current)?;
+                    v.mix_ppm.is_finite().then_some((x, v.mix_ppm, label.as_str(), *me))
+                })
+                .collect();
+            let own: Vec<f64> = members
+                .iter()
+                .filter_map(|m| m.2.values.iter().find(|v| v.channel == current))
+                .filter(|v| !v.below_lod && v.ppm.is_finite())
+                .map(|v| v.ppm)
+                .collect();
+            let mut ys: Vec<f64> = pts.iter().map(|p| p.1).chain(own.iter().copied()).collect();
+            ys.extend([line.inclusion + line.inclusion_2se, line.inclusion - line.inclusion_2se, line.host_at_zero]);
+            if line.host_measured.is_finite() {
+                ys.push(line.host_measured);
+            }
+            let lo = ys.iter().copied().filter(|v| v.is_finite()).fold(f64::INFINITY, f64::min).min(0.0);
+            let hi = ys.iter().copied().filter(|v| v.is_finite()).fold(f64::NEG_INFINITY, f64::max);
+            let (response, painter, rect) = crate::plot::allocate(ui, egui::vec2(ui.available_width(), 210.0));
+            let f = crate::plot::Frame2 { rect, x: (-0.03, 1.03), y: crate::plot::pad(lo, hi, 0.06), log_y: false };
+            crate::plot::axes(&painter, &t, &f, "x (inclusion share of the mixture)", &format!("{chosen} µg/g"));
+            let clip = painter.with_clip_rect(rect);
+            let accent2 = if t.dark { egui::Color32::from_rgb(240, 170, 80) } else { egui::Color32::from_rgb(200, 110, 20) };
+            // the line from the host to the inclusion, and the 2 SE at x = 1
+            clip.line_segment([f.pos(0.0, line.host_at_zero), f.pos(1.0, line.inclusion)], Stroke::new(1.5, accent2));
+            let top = f.pos(1.0, line.inclusion + line.inclusion_2se);
+            let bottom = f.pos(1.0, line.inclusion - line.inclusion_2se);
+            clip.line_segment([top, bottom], Stroke::new(1.5, accent2));
+            for p in [top, bottom] {
+                clip.line_segment([p - egui::vec2(5.0, 0.0), p + egui::vec2(5.0, 0.0)], Stroke::new(1.5, accent2));
+            }
+            let at1 = f.pos(1.0, line.inclusion);
+            clip.add(Shape::convex_polygon(
+                vec![at1 + egui::vec2(0.0, -6.0), at1 + egui::vec2(6.0, 0.0), at1 + egui::vec2(0.0, 6.0), at1 + egui::vec2(-6.0, 0.0)],
+                accent2,
+                Stroke::NONE,
+            ));
+            // the host measured in the host intervals
+            if line.host_measured.is_finite() {
+                let h = f.pos(0.0, line.host_measured);
+                clip.rect_filled(egui::Rect::from_center_size(h, egui::vec2(8.0, 8.0)), 0, t.ok);
+            }
+            for v in &own {
+                clip.circle_stroke(f.pos(1.0, *v), 4.0, Stroke::new(1.2, t.dim));
+            }
+            for (x, y, _, me) in &pts {
+                let p = f.pos(*x, *y);
+                clip.circle_filled(p, if *me { 5.0 } else { 4.0 }, if *me { t.accent } else { t.text });
+            }
+            // the inclusion under the pointer
+            if let Some(hp) = response.hover_pos() {
+                if let Some((x, y, label, _)) = pts.iter().min_by(|a, b| f.pos(a.0, a.1).distance(hp).total_cmp(&f.pos(b.0, b.1).distance(hp))) {
+                    if f.pos(*x, *y).distance(hp) < 12.0 {
+                        crate::plot::hover_box(&painter, &t, rect, hp, &[label.to_string(), format!("x = {}", theme::fmt_sig(*x, 3)), format!("{chosen} {} µg/g", theme::fmt_sig(*y, 4))]);
+                    }
+                }
+            }
+            ui.label(RichText::new(format!("x = 1 (inclusion): {} ± {} µg/g (2 SE)", theme::fmt_sig(line.inclusion, 4), theme::fmt_sig(line.inclusion_2se, 2))).color(accent2).size(12.0));
+            let host_text = if line.host_measured.is_finite() {
+                format!("x = 0 (host): {}; host intervals: {}", theme::fmt_sig(line.host_at_zero, 3), theme::fmt_sig(line.host_measured, 3))
+            } else {
+                format!("x = 0 (host): {}", theme::fmt_sig(line.host_at_zero, 3))
+            };
+            ui.label(RichText::new(host_text).color(t.dim).size(11.5));
+            ui.label(RichText::new("Filled: the inclusions (this one coloured); hollow: their own results; diamond: the line at x = 1; square: the host of the host intervals.").color(t.dim).size(11.0));
+            // every element: the line at x = 1 against the mean of the single inclusions
+            egui::ScrollArea::both().id_salt("mixing_values").max_height(200.0).show(ui, |ui| {
+                egui::Grid::new("mixing_grid").num_columns(4).spacing([8.0, 1.0]).striped(true).show(ui, |ui| {
+                    for (h, tip) in [
+                        ("Element", ""),
+                        ("Line ± 2 SE", "The mixing line read at x = 1 (µg/g)"),
+                        ("Mean", "Mean of the single inclusions above their detection limit (µg/g); hover for the SD and number"),
+                        ("Ratio", "Line / mean: outside 0.8–1.2 marked"),
+                    ] {
+                        let r = ui.label(RichText::new(h).color(t.dim).size(11.5));
+                        if !tip.is_empty() {
+                            r.on_hover_text(tip);
+                        }
+                    }
+                    ui.end_row();
+                    for (c, l) in &lines {
+                        let Some(l) = l else { continue };
+                        ui.label(RichText::new(label_of(*c)).size(12.0));
+                        ui.label(RichText::new(format!("{} ± {}", theme::fmt_sig(l.inclusion, 3), theme::fmt_sig(l.inclusion_2se, 2))).size(12.0));
+                        let mean = assemblage_mean(&results, *c);
+                        match mean {
+                            Some((m, sd, n)) => ui.label(RichText::new(theme::fmt_sig(m, 3)).size(12.0)).on_hover_text(format!("SD {} between {n} inclusions", theme::fmt_sig(sd, 2))),
+                            None => ui.label(RichText::new("b.d.l.").color(t.dim).size(12.0)),
+                        };
+                        let ratio = mean.map_or(f64::NAN, |(m, _, _)| l.inclusion / m);
+                        let text = if ratio.is_finite() { format!("{ratio:.2}") } else { "–".into() };
+                        ui.label(RichText::new(text).size(11.5).color(if (ratio - 1.0).abs() > 0.2 { t.warn } else { t.dim }));
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+        if self.signal.show_mixing {
+            // the whole section in view, its end at the bottom (screenshot tour)
+            let bottom = ui.cursor().top();
+            ui.scroll_to_rect(egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=bottom), Some(egui::Align::Min));
+        }
+        self.signal.mix_element = chosen;
     }
 }
 

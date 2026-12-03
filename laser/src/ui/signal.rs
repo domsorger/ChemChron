@@ -73,6 +73,15 @@ pub struct SignalState {
     pub cut_channels: BTreeSet<String>,
     /// Dragging on the plot draws a host interval of the selected inclusion.
     pub host_mode: bool,
+    /// Host-amount scan of an inclusion: the subtracted host amount as a
+    /// multiple of the one found (1 = the result).
+    pub host_scan: f64,
+    /// Keep the host-amount scan scrolled into view (screenshot tour).
+    pub show_host_scan: bool,
+    /// Element drawn in the mixing line of an inclusion's assemblage.
+    pub mix_element: String,
+    /// Keep the mixing line scrolled into view (screenshot tour).
+    pub show_mixing: bool,
     /// Live concordia window: false = around the analysis, true = its whole group.
     pub live_group_view: bool,
     mark_anchor: Option<u64>,
@@ -102,6 +111,10 @@ impl Default for SignalState {
             cut_mode: false,
             cut_channels: BTreeSet::new(),
             host_mode: false,
+            host_scan: 1.0,
+            show_host_scan: false,
+            mix_element: String::new(),
+            show_mixing: false,
             live_group_view: false,
             mark_anchor: None,
             move_target: None,
@@ -1509,6 +1522,8 @@ impl TraceApp {
                     crate::theme::info(ui, &t, "These are the inclusion's own contents (host taken off); they also go to the export sheet Inclusions and to Combined results. The laser pages Results, Elements and Spot map show this selection without host subtraction, i.e. host and inclusion together.");
                 });
             }
+            self.host_scan(ui, index);
+            self.mixing_line_section(ui, index);
             self.changed |= self.inclusion_panel(ui, index);
         } else {
             self.signal.host_mode = false;

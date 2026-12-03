@@ -902,7 +902,7 @@ pub fn colour_groups(app: &ChemApp) -> Vec<(String, Color32)> {
     names.iter().enumerate().map(|(i, g)| (g.clone(), plots::group_color(g, &chosen, i))).collect()
 }
 
-const COLOUR_CHANGE: &str = "cc_group_colour_change";
+pub const COLOUR_CHANGE: &str = "cc_group_colour_change";
 
 /// A "Colours" button that opens a small window of colour buttons (a colour
 /// picker can't live inside a drop-down menu: clicking into it closes the

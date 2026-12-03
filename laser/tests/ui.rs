@@ -477,14 +477,14 @@ fn secondary_reference_materials_join_the_excess() {
     let h = harness();
     let model = h.state().red.upb.as_ref().expect("the demo has U-Pb");
     let r68 = model.ratio(RatioKind::R68).unwrap();
-    assert!(r68.n_secondary > 0, "Trebilcock analyses enter the 206/238 excess");
+    assert!(r68.n_secondary > 0, "SYN-MNZ1 analyses enter the 206/238 excess");
     assert!(r68.excess.is_finite() && r68.excess_primary.is_finite());
     // its 207/206 (a young monazite: Pb–Pb age too imprecise) is left out of that ratio only
     let r76 = model.ratio(RatioKind::R76).unwrap();
-    assert!(r76.left_out.iter().any(|(n, _)| n == "Trebilcock"), "{:?}", r76.left_out);
+    assert!(r76.left_out.iter().any(|(n, _)| n == "SYN-MNZ1"), "{:?}", r76.left_out);
     assert_eq!(r76.n_secondary, 0);
     let r75 = model.ratio(RatioKind::R75).unwrap();
-    assert!(r75.left_out.is_empty() && r75.n_secondary > 0, "207/235 of Trebilcock is used");
+    assert!(r75.left_out.is_empty() && r75.n_secondary > 0, "207/235 of SYN-MNZ1 is used");
 }
 
 #[test]
@@ -515,4 +515,32 @@ fn several_inclusions_are_split_off_and_all_left_out_of_their_spot() {
     ranges.sort_by(|x, y| x.0.total_cmp(&y.0));
     assert_eq!(ranges, vec![c1, c2], "both are left out of the spot");
     assert!(host.cutouts.is_empty());
+}
+
+#[test]
+fn the_mixing_line_of_an_assemblage_shows_on_the_signal_page() {
+    let mut h = harness();
+    {
+        let app = h.state_mut();
+        app.session = chemchron_laser_core::synthetic_inclusions::session(1);
+        app.recalculate();
+        app.after_session_replaced();
+        app.page = Page::Signal;
+        let sel = app.session.selections.iter().find(|s| s.label == "DEMO-GRT_3_incl").expect("demo inclusion").id;
+        app.selected = Some(sel);
+        app.signal.show_mixing = true;
+    }
+    settle(&mut h);
+    h.get_by_label("Mixing line: assemblage DEMO-GRT glassy");
+    // the first element drawn is one the garnet hardly holds
+    assert_eq!(h.state().signal.mix_element, "Rb85");
+    // a melt inclusion without an assemblage shows no mixing line
+    {
+        let app = h.state_mut();
+        let id = app.selected.unwrap();
+        app.session.selections.iter_mut().find(|s| s.id == id).unwrap().inclusion.as_mut().unwrap().assemblage.clear();
+        app.recalculate();
+    }
+    settle(&mut h);
+    assert!(h.query_by_label("Mixing line: assemblage DEMO-GRT glassy").is_none());
 }

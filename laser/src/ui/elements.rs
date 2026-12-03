@@ -9,7 +9,7 @@ use egui::{FontId, Pos2, RichText, Shape, Stroke, Ui};
 use chemchron_laser_core::model::*;
 
 /// CI chondrite in ppm, McDonough & Sun (1995).
-const CHONDRITE: [(&str, f64); 14] = [
+pub(crate) const CHONDRITE: [(&str, f64); 14] = [
     ("La", 0.237), ("Ce", 0.613), ("Pr", 0.0928), ("Nd", 0.457), ("Sm", 0.148), ("Eu", 0.0563),
     ("Gd", 0.199), ("Tb", 0.0361), ("Dy", 0.246), ("Ho", 0.0546), ("Er", 0.160), ("Tm", 0.0247),
     ("Yb", 0.161), ("Lu", 0.0246),
