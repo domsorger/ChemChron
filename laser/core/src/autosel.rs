@@ -61,6 +61,22 @@ fn strip_run_prefix(label: &str) -> &str {
     label
 }
 
+/// The same, and a run number before a number that is a known reference
+/// material goes too: "001_610" is NIST 610 (spot 1), not run 1 of "610".
+fn strip_run_prefix_known<'a>(label: &'a str, known: &dyn Fn(&str) -> bool) -> &'a str {
+    let digits = label.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits >= 1 && digits < label.len() {
+        let rest = &label[digits..];
+        if rest.chars().next().is_some_and(is_separator) {
+            let tail = rest.trim_start_matches(is_separator);
+            if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) && known(tail) {
+                return tail;
+            }
+        }
+    }
+    strip_run_prefix(label)
+}
+
 fn split_tail_number(label: &str) -> Option<(&str, &str)> {
     let digits = label.chars().rev().take_while(|c| c.is_ascii_digit()).count();
     if digits == 0 || digits == label.len() {
@@ -81,7 +97,7 @@ pub fn group_names(labels: &[String]) -> Vec<String> {
 /// The same, and a series whose name is a known reference material (e.g.
 /// "612_1", "612_2" for NIST 612) is grouped however few spots it has.
 pub fn group_names_known(labels: &[String], known: &dyn Fn(&str) -> bool) -> Vec<String> {
-    let stripped: Vec<&str> = labels.iter().map(|l| strip_run_prefix(l)).collect();
+    let stripped: Vec<&str> = labels.iter().map(|l| strip_run_prefix_known(l, known)).collect();
     let mut series: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for s in &stripped {
         if let Some((stem, number)) = split_tail_number(s) {
@@ -163,6 +179,7 @@ pub fn from_log(session: &mut Session, opts: &AutoOptions) -> usize {
             laser_on: Some(on),
             is_ppm: None,
             cutouts: Vec::new(),
+            is_unc_pct: None,
             x: spot.x.is_finite().then_some(spot.x),
             y: spot.y.is_finite().then_some(spot.y),
             spot_size: spot.spot_size.is_finite().then_some(spot.spot_size),
@@ -215,6 +232,7 @@ fn new_baseline(id: u64, group: u64, start: f64, end: f64, source: SelectionSour
         laser_on: None,
         is_ppm: None,
         cutouts: Vec::new(),
+        is_unc_pct: None,
         x: None,
         y: None,
         spot_size: None,
@@ -357,6 +375,7 @@ pub fn from_signal(session: &mut Session, opts: &AutoOptions) -> usize {
             laser_on: None,
             is_ppm: None,
             cutouts: Vec::new(),
+            is_unc_pct: None,
             x: None,
             y: None,
             spot_size: None,
@@ -433,6 +452,22 @@ mod tests {
         assert_eq!(g[2], "BCR2");
         let plain = group_names(&l);
         assert_eq!(plain[0], "612_1", "unchanged without the reference list");
+    }
+
+    #[test]
+    fn run_number_before_a_glass_number_goes() {
+        let rms = crate::refmat::builtin(&Default::default());
+        let known = |n: &str| rms.iter().any(|m| m.matches_label(n));
+        let l = labels(&["001_610", "002_610", "003_612", "004_GA1", "005_610", "006-610", "007_44069", "12_15"]);
+        let g = group_names_known(&l, &known);
+        for i in [0, 1, 4, 5] {
+            assert_eq!(g[i], "610", "{}", l[i]);
+        }
+        assert_eq!(g[2], "612");
+        assert_eq!(g[3], "GA1");
+        assert_eq!(g[6], "44069");
+        assert_eq!(g[7], "12_15", "a number that is no material stays");
+        assert!(rms.iter().find(|m| m.matches_label(&g[0])).is_some_and(|m| m.name == "NIST610"));
     }
 
     #[test]

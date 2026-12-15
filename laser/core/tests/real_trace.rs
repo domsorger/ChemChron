@@ -20,7 +20,7 @@ fn nist612_spots_group_and_calibrate() {
     assert_eq!(g612.kind, GroupKind::ReferenceMaterial);
     assert_eq!(g612.rm.as_deref(), Some("NIST612"));
     assert_eq!(s.selections.iter().filter(|x| x.group == g612.id).count(), 16);
-    assert_eq!(s.settings.te.is_channel.as_deref(), Some("Si29"), "garnet unknowns: Si, not Ce");
+    assert_eq!(s.settings.te.is_channel.as_deref(), Some("Si29"), "Si is the default internal standard");
     let red = reduce(&s);
     // 025_612_2 has 30x less U than every other NIST 612 spot
     assert!(red.warnings.iter().any(|w| w.contains("025_612_2")), "{:?}", red.warnings);
@@ -48,4 +48,40 @@ fn nist612_spots_group_and_calibrate() {
     assert!(lu.ppm > 0.1 && lu.ppm < 1000.0, "{} Lu {}", sel.label, lu.ppm);
     let y = r.te[ch("Y89")].as_ref().unwrap();
     assert!(y.ppm > 1.0, "{} Y {}", sel.label, y.ppm);
+}
+
+#[test]
+fn swapped_reference_spots_are_found() {
+    let Some(p) = batch() else { return };
+    let mut s = session_from_paths(&[p], None).unwrap();
+    let red = reduce(&s);
+    let checks = chemchron_laser_core::drs::calib::spot_checks(&s, &red);
+    // 025_612_2 is the one NIST 612 spot unlike the others
+    let unlike: Vec<&str> = checks.iter().filter(|c| c.unlike).map(|c| c.label.as_str()).collect();
+    assert_eq!(unlike, ["025_612_2"]);
+    assert!(red.selections.iter().zip(&s.selections).any(|(r, x)| x.label == "025_612_2" && r.flags.iter().any(|f| f.starts_with("Unlike the other 612 spots"))));
+    // with the BCR2 spots given their reference material, each of the two looks like the other material
+    let bcr = s.groups.iter().position(|g| g.name == "BCR2").expect("BCR2 group");
+    s.groups[bcr].kind = GroupKind::ReferenceMaterial;
+    s.groups[bcr].rm = Some("BCR-2G".to_string());
+    let (bcr_id, g612) = (s.groups[bcr].id, s.groups.iter().find(|g| g.name == "612").unwrap().id);
+    let red = reduce(&s);
+    let checks = chemchron_laser_core::drs::calib::spot_checks(&s, &red);
+    let c = checks.iter().find(|c| c.label == "025_612_2").unwrap();
+    assert_eq!(c.looks_like.map(|l| l.0), Some(bcr_id), "{c:?}");
+    // 026_BCR2 fits neither glass
+    let c = checks.iter().find(|c| c.label == "026_BCR2").unwrap();
+    assert!(c.unlike, "{c:?}");
+    assert_ne!(c.looks_like.map(|l| l.0), Some(g612), "{c:?}");
+    assert_eq!(checks.iter().filter(|c| c.unlike).count(), 2);
+}
+
+#[test]
+fn reading_reference_values_links_bcr2() {
+    let Some(p) = batch() else { return };
+    let mut s = session_from_paths(&[p], None).unwrap();
+    let r = chemchron_laser_core::project::read_reference_is(&mut s, true).unwrap();
+    assert_eq!(r.element, "Si");
+    assert!(r.linked.iter().any(|(g, m)| g == "BCR2" && m == "BCR-2G"), "{:?}", r.linked);
+    assert!(r.set.iter().any(|(g, _)| g == "BCR2") && r.set.iter().any(|(g, _)| g == "612"), "{:?}", r.set);
 }

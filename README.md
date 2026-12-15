@@ -74,8 +74,15 @@ Each part also works on its own.
   by hand; cut-outs of inclusions (by hand or automatically).
 - Down-hole fractionation fit, normalisation to the primary reference material
   through time, common-Pb (²⁰⁴Pb, ²⁰⁷Pb, ²⁰⁸Pb methods) and ²³⁰Th corrections.
-- Trace elements with internal standard (typed, per spot, or taken from the
-  EPMA analysis of the same spot), detection limits, chondrite-normalised REE.
+- Trace elements with internal standard (typed, per spot, taken from the
+  EPMA analysis of the same spot, or from the sum of oxides of the mineral)
+  with its uncertainty, detection limits, chondrite-normalised REE.
+- Several reference materials per element: all of them side by side against
+  their accepted values, the calibration material chosen per element (with a
+  suggestion when three or more are measured).
+- Each reference spot checked against the other spots of its group: a
+  mislabelled or missed spot is flagged, with the material it looks like.
+- Any element over any other through the signal (counts or µg/g).
 - Inclusions (mineral, glassy or polyphase melt) with the host subtracted:
   host reference element or two internal standards (after Halter et al. 2002),
   known mass fraction, or sum of oxides; contents from EPMA by label or the
@@ -124,6 +131,8 @@ Each part also works on its own.
 - Concordia ages after Ludwig (1998); discordia by York regression.
 - Overdispersion as in IsoplotR (Vermeesch 2018): the uncertainty of a mean is
   enlarged by √MSWD only where the scatter is significant (p < 0.05).
+- Sum of oxides as internal standard (Halicz & Günther 2004; Liu et al.
+  2008): all measured elements as oxides add up to a typed total.
 - The uncertainty model is described in the program (About > Uncertainty
   calculations).
 

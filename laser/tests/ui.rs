@@ -544,3 +544,42 @@ fn the_mixing_line_of_an_assemblage_shows_on_the_signal_page() {
     settle(&mut h);
     assert!(h.query_by_label("Mixing line: assemblage DEMO-GRT glassy").is_none());
 }
+
+#[test]
+fn quality_views_and_element_ratios() {
+    let mut h = harness();
+    settle(&mut h);
+    h.get_by_label("Quality").click();
+    settle(&mut h);
+    h.get_by_label("Elements: materials side by side").click();
+    settle(&mut h);
+    assert_eq!(h.state().quality_view, chemchron_laser::ui::quality::QualityView::SideBySide);
+    h.get_by_label("Calibrate with");
+    h.get_by_label("Spots against their group").click();
+    settle(&mut h);
+    assert_eq!(h.state().quality_view, chemchron_laser::ui::quality::QualityView::Spots);
+    h.get_by_label("Looks like");
+    // any element over any other on the signal page
+    h.state_mut().page = Page::Signal;
+    settle(&mut h);
+    h.get_by_label("Intermediate").click();
+    settle(&mut h);
+    h.get_by_label("Add").click();
+    settle(&mut h);
+    assert!(h.state().signal.picks.iter().any(|k| matches!(k, chemchron_laser_core::drs::SeriesKey::CountRatio(..))));
+}
+
+#[test]
+fn per_spot_window_switches_a_group_to_each_spot() {
+    let mut h = harness();
+    h.state_mut().page = Page::Corrections;
+    settle(&mut h);
+    h.state_mut().corrections.spots_window = true;
+    settle(&mut h);
+    let a = h.state().session.groups.iter().find(|g| g.name == "Sample A").unwrap().id;
+    assert!(h.state().session.selections.iter().filter(|s| s.group == a).all(|s| s.is_ppm.is_none()));
+    h.get_all_by_label("Each spot").next().expect("a switch per group").click();
+    settle(&mut h);
+    let own = h.state().session.selections.iter().filter(|s| s.is_ppm.is_some()).count();
+    assert!(own > 0, "the first group's spots got their own value");
+}

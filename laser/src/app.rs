@@ -148,6 +148,8 @@ pub struct TraceApp {
     pub references: ui::references::ReferencesState,
     pub export: ui::export::ExportState,
     pub hidden_groups: BTreeSet<u64>,
+    /// Which view the Quality page shows.
+    pub quality_view: ui::quality::QualityView,
     screenshot: Option<ScreenshotJob>,
     frame_count: u64,
     /// Shown inside ChemChron: no title, theme switch or close prompt of its own.
@@ -206,6 +208,7 @@ impl TraceApp {
             references: Default::default(),
             export: Default::default(),
             hidden_groups: BTreeSet::new(),
+            quality_view: Default::default(),
             screenshot: None,
             frame_count: 0,
             embedded: false,

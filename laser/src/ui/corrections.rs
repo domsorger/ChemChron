@@ -177,40 +177,246 @@ impl TraceApp {
         }
     }
 
+    /// Reference materials take the accepted internal-standard content (see
+    /// `project::read_reference_is`); says what was done. `link`: also make
+    /// groups named like a listed material reference materials.
+    pub fn read_reference_is(&mut self, link: bool) {
+        match chemchron_laser_core::project::read_reference_is(&mut self.session, link) {
+            Ok(r) => {
+                let (f, unit) = self.is_unit();
+                let changed = !r.set.is_empty() || !r.linked.is_empty();
+                if changed {
+                    self.changed = true;
+                }
+                if !link && r.set.is_empty() {
+                    return;
+                }
+                let mut parts = Vec::new();
+                if !r.linked.is_empty() {
+                    parts.push(format!("Linked {}.", r.linked.iter().map(|(g, m)| format!("{g} to {m}")).collect::<Vec<_>>().join(", ")));
+                }
+                if r.set.is_empty() {
+                    parts.push(format!("No reference material of this session has an accepted {} content.", r.element));
+                } else {
+                    parts.push(format!(
+                        "{} from the accepted values: {}.",
+                        r.element,
+                        r.set.iter().map(|(g, v)| format!("{g} {} {unit}", fmt_sig(v / f, 5))).collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                if r.spots_cleared > 0 {
+                    parts.push(format!("{} spots' own values removed.", r.spots_cleared));
+                }
+                if !r.without.is_empty() {
+                    parts.push(format!("No {} value for: {} (type one).", r.element, r.without.join(", ")));
+                }
+                self.say(parts.join(" "), r.set.is_empty());
+            }
+            Err(e) => self.say(e, true),
+        }
+    }
+
     /// Every sample spot with its own internal-standard value (or the group's).
+    /// Per group: where the internal-standard content comes from (accepted value
+    /// of the reference material, typed, or the sum of oxides) and its uncertainty.
+    fn is_group_grid(&mut self, ui: &mut Ui, ids: &[u64], element: &str, f: f64) -> bool {
+        let t = self.theme();
+        let mut changed = false;
+        // mean internal-standard content found from the sum of oxides, per group
+        let derived: std::collections::BTreeMap<u64, (f64, usize)> = {
+            let mut m: std::collections::BTreeMap<u64, (f64, usize)> = Default::default();
+            if let Some(te) = &self.red.te {
+                for s in &self.session.selections {
+                    if let Some(d) = te.derived_is.get(&s.id) {
+                        let e = m.entry(s.group).or_insert((0.0, 0));
+                        e.0 += d.ppm;
+                        e.1 += 1;
+                    }
+                }
+            }
+            m
+        };
+        egui::Grid::new("is_group_grid").num_columns(4).spacing([6.0, 3.0]).show(ui, |ui| {
+            ui.label(RichText::new("Group").color(t.dim).size(11.5));
+            ui.label(RichText::new("From").color(t.dim).size(11.5));
+            ui.label(RichText::new("Value").color(t.dim).size(11.5));
+            ui.label(RichText::new("± 2s").color(t.dim).size(11.5)).on_hover_text("Uncertainty of the internal-standard content (relative, 2s), e.g. that of the EPMA analysis. It is added to every content of the group's spots (Analytical + excess and Total). 0: none.");
+            ui.end_row();
+            for id in ids.iter().copied() {
+                let rm_value = self.session.rm_of(id).and_then(|m| m.get(element)).map(|v| v.value);
+                let Some(g) = self.session.groups.iter_mut().find(|g| g.id == id) else { continue };
+                ui.label(&g.name);
+                // 0 accepted (or not set), 1 typed, 2 sum of oxides
+                let mode = if g.oxide_total.is_some() { 2 } else if g.is_ppm.is_some() { 1 } else { 0 };
+                let names = [if rm_value.is_some() { "accepted value" } else { "not set" }, "typed", "sum of oxides"];
+                let mut new_mode = mode;
+                egui::ComboBox::from_id_salt(("is_source", id)).selected_text(names[mode]).width(110.0).show_ui(ui, |ui| {
+                    for (k, n) in names.iter().enumerate() {
+                        ui.selectable_value(&mut new_mode, k, *n);
+                    }
+                }).response.on_hover_text("Sum of oxides: all measured elements, as oxides, add up to the total you type (100 wt% for anhydrous minerals, less for hydrous ones). The internal-standard channel then only links the elements; every element of the mineral above about 0.1 wt% must be measured.");
+                if new_mode != mode {
+                    changed = true;
+                    match new_mode {
+                        0 => {
+                            g.is_ppm = None;
+                            g.oxide_total = None;
+                        }
+                        1 => {
+                            g.is_ppm = Some(rm_value.unwrap_or(100000.0));
+                            g.oxide_total = None;
+                        }
+                        _ => {
+                            g.is_ppm = None;
+                            g.oxide_total = Some(100.0);
+                        }
+                    }
+                }
+                match new_mode {
+                    1 => {
+                        if let Some(v) = &mut g.is_ppm {
+                            let mut shown = *v / f;
+                            let sp = shown.abs().max(1e-3) * 1e-3;
+                            if ui.add(egui::DragValue::new(&mut shown).speed(sp).max_decimals(4).range(0.0..=1e6)).changed() {
+                                *v = shown * f;
+                                changed = true;
+                            }
+                        } else {
+                            ui.label("");
+                        }
+                    }
+                    2 => {
+                        ui.horizontal(|ui| {
+                            if let Some(total) = &mut g.oxide_total {
+                                changed |= ui.add(egui::DragValue::new(total).speed(0.05).range(10.0..=100.0).max_decimals(2).suffix(" wt%")).on_hover_text("Total of the oxides (100 − H₂O and other elements not measured)").changed();
+                            }
+                            if let Some((sum, n)) = derived.get(&id) {
+                                ui.label(RichText::new(format!("gives {} on average", fmt_sig(sum / *n as f64 / f, 4))).color(t.dim).size(11.5));
+                            }
+                        });
+                    }
+                    _ => {
+                        if let Some(v) = rm_value {
+                            ui.label(RichText::new(format!("{} accepted", fmt_sig(v / f, 5))).color(t.dim));
+                        } else {
+                            ui.label(RichText::new("not set").color(t.warn));
+                        }
+                    }
+                }
+                let mut pct = g.is_unc_pct.unwrap_or(0.0);
+                if ui.add(egui::DragValue::new(&mut pct).speed(0.1).range(0.0..=100.0).max_decimals(2).suffix(" %")).changed() {
+                    g.is_unc_pct = (pct > 0.0).then_some(pct);
+                    changed = true;
+                }
+                ui.end_row();
+            }
+        });
+        changed
+    }
+
     fn is_spot_grid(&mut self, ui: &mut Ui, max_height: f32) -> bool {
         let t = self.theme();
         let (f, unit) = self.is_unit();
         let element = self.is_element();
         let mut changed = false;
-        let sample_groups: Vec<u64> = self.session.groups.iter().filter(|g| g.kind == GroupKind::Sample).map(|g| g.id).collect();
-        let group_value = |groups: &[(u64, Option<f64>)], id: u64| groups.iter().find(|g| g.0 == id).and_then(|g| g.1);
-        let groups: Vec<(u64, Option<f64>)> = self.session.groups.iter().map(|g| (g.id, g.is_ppm)).collect();
-        ui.label(RichText::new(format!("Ticked: the spot uses its own {element} content (typed here, in {unit}). Not ticked: it uses its group's value. All element contents of a spot scale with this value.")).color(t.dim).size(11.5));
-        egui::ScrollArea::vertical().id_salt(("is_spots", max_height as i32)).max_height(max_height).show(ui, |ui| {
-            egui::Grid::new(("is_spot_grid", max_height as i32)).num_columns(3).striped(true).show(ui, |ui| {
-                for s in self.session.selections.iter_mut().filter(|s| sample_groups.contains(&s.group)) {
-                    ui.label(&s.label);
-                    let mut on = s.is_ppm.is_some();
-                    if ui.checkbox(&mut on, "").on_hover_text("Own value for this spot (otherwise the group value)").changed() {
-                        s.is_ppm = if on { Some(group_value(&groups, s.group).unwrap_or(100000.0)) } else { None };
-                        changed = true;
+        let sample_groups: Vec<(u64, String)> = self.session.groups.iter().filter(|g| g.kind == GroupKind::Sample).map(|g| (g.id, g.name.clone())).collect();
+        let derived: std::collections::BTreeMap<u64, f64> = self.red.te.as_ref().map_or_else(Default::default, |te| te.derived_is.iter().map(|(k, d)| (*k, d.ppm)).collect());
+        // the value each spot has now without its own one: sum of oxides, else the group's (typed or accepted)
+        let group_value_of = |s: &Selection| -> Option<f64> {
+            derived.get(&s.id).copied().or_else(|| {
+                let g = self.session.group_of(s)?;
+                g.is_ppm.or_else(|| self.session.rm_of(g.id).and_then(|m| m.get(&element)).map(|v| v.value))
+            })
+        };
+        let inherited: std::collections::BTreeMap<u64, Option<f64>> = self.session.selections.iter().map(|s| (s.id, group_value_of(s))).collect();
+        let group_text: std::collections::BTreeMap<u64, String> = sample_groups
+            .iter()
+            .map(|(id, _)| {
+                let g = self.session.group(*id);
+                let text = match g {
+                    Some(g) if g.oxide_total.is_some() => format!("sum of oxides, {} wt%", g.oxide_total.unwrap_or(100.0)),
+                    Some(g) => g.is_ppm.map_or("not set".to_string(), |v| format!("{} {unit}", fmt_sig(v / f, 5))),
+                    None => String::new(),
+                };
+                (*id, text)
+            })
+            .collect();
+        ui.label(RichText::new(format!("Group value: every spot of the group uses the group's {element} content. Each spot: every spot gets its own value, starting from the group value, to be changed here (in {unit}). Ticked spots use their own value; unticked ones the group's. All element contents of a spot scale with this value.")).color(t.dim).size(11.5));
+        // switches applied after the list: (group, each spot)
+        let mut switch: Option<(u64, bool)> = None;
+        egui::ScrollArea::both()
+            .id_salt(("is_spots", max_height as i32))
+            .max_height(max_height)
+            .auto_shrink([false, max_height.is_finite()])
+            .show(ui, |ui| {
+                for (gid, gname) in &sample_groups {
+                    let spots: Vec<usize> = self.session.selections.iter().enumerate().filter(|(_, s)| s.group == *gid && s.inclusion.is_none()).map(|(i, _)| i).collect();
+                    if spots.is_empty() {
+                        continue;
                     }
-                    if let Some(v) = &mut s.is_ppm {
-                        let mut shown = *v / f;
-                        let sp = shown.abs().max(1e-3) * 1e-3;
-                        if ui.add(egui::DragValue::new(&mut shown).speed(sp).max_decimals(4).range(0.0..=1e6)).changed() {
-                            *v = shown * f;
-                            changed = true;
+                    let own = spots.iter().filter(|i| self.session.selections[**i].is_ppm.is_some()).count();
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(gname).strong());
+                        let mut each = own > 0;
+                        if theme::segmented(ui, &t, &mut each, &[(false, "Group value"), (true, "Each spot")]) {
+                            switch = Some((*gid, each));
                         }
-                    } else {
-                        let g = group_value(&groups, s.group).map(|v| fmt_sig(v / f, 5)).unwrap_or_else(|| "not set".into());
-                        ui.label(RichText::new(format!("group value ({g})")).color(t.dim).size(11.5));
-                    }
-                    ui.end_row();
+                        let note = if own == 0 {
+                            group_text.get(gid).cloned().unwrap_or_default()
+                        } else if own == spots.len() {
+                            format!("all {own} spots their own value")
+                        } else {
+                            format!("{own} of {} spots their own value", spots.len())
+                        };
+                        ui.label(RichText::new(note).color(t.dim).size(11.5));
+                    });
+                    egui::Grid::new(("is_spot_grid", *gid, max_height as i32)).num_columns(4).striped(true).show(ui, |ui| {
+                        for k in &spots {
+                            let s = &mut self.session.selections[*k];
+                            ui.label(&s.label);
+                            let mut on = s.is_ppm.is_some();
+                            if ui.checkbox(&mut on, "").on_hover_text("Own value for this spot (otherwise the group value)").changed() {
+                                s.is_ppm = if on { Some(inherited.get(&s.id).copied().flatten().unwrap_or(100000.0)) } else { None };
+                                changed = true;
+                            }
+                            if let Some(v) = &mut s.is_ppm {
+                                let mut shown = *v / f;
+                                let sp = shown.abs().max(1e-3) * 1e-3;
+                                if ui.add(egui::DragValue::new(&mut shown).speed(sp).max_decimals(4).range(0.0..=1e6)).changed() {
+                                    *v = shown * f;
+                                    changed = true;
+                                }
+                            } else if let Some(d) = derived.get(&s.id) {
+                                ui.label(RichText::new(format!("sum of oxides ({})", fmt_sig(d / f, 5))).color(t.dim).size(11.5));
+                            } else {
+                                let g = inherited.get(&s.id).copied().flatten().map(|v| fmt_sig(v / f, 5)).unwrap_or_else(|| "not set".into());
+                                ui.label(RichText::new(format!("group value ({g})")).color(t.dim).size(11.5));
+                            }
+                            if s.is_ppm.is_some() {
+                                let mut pct = s.is_unc_pct.unwrap_or(0.0);
+                                if ui.add(egui::DragValue::new(&mut pct).speed(0.1).range(0.0..=100.0).max_decimals(2).prefix("± ").suffix(" %")).on_hover_text("Uncertainty of this spot's value (relative, 2s); 0: the group's").changed() {
+                                    s.is_unc_pct = (pct > 0.0).then_some(pct);
+                                    changed = true;
+                                }
+                            } else {
+                                ui.label("");
+                            }
+                            ui.end_row();
+                        }
+                    });
                 }
             });
-        });
+        if let Some((gid, each)) = switch {
+            let n = chemchron_laser_core::project::set_each_spot_is(&mut self.session, gid, each, &inherited);
+            changed = true;
+            let name = self.session.group(gid).map_or(String::new(), |g| g.name.clone());
+            if each {
+                self.say(format!("{name}: {n} spots got the group value as their own value; change any of them in the list."), false);
+            } else {
+                self.say(format!("{name}: all spots use the group value again ({n} own values removed)."), false);
+            }
+        }
         changed
     }
 
@@ -219,7 +425,7 @@ impl TraceApp {
             let mut open = true;
             let ctx = ui.ctx().clone();
             let mut changed = false;
-            egui::Window::new("Internal standard per spot").open(&mut open).resizable(true).default_size([440.0, 620.0]).show(&ctx, |ui| {
+            egui::Window::new("Internal standard per spot").open(&mut open).resizable(true).default_size([520.0, 620.0]).min_width(320.0).show(&ctx, |ui| {
                 changed = self.is_spot_grid(ui, f32::INFINITY);
             });
             self.changed |= changed;
@@ -561,6 +767,7 @@ impl TraceApp {
         let channel_names: Vec<String> = self.session.inputs.channels.iter().filter(|c| c.isotope.as_ref().is_some_and(|i| i.element != "Hg")).map(|c| c.name.clone()).collect();
         let mut changed = false;
         let te_ids: Vec<u64> = self.session.groups.iter().filter(|g| g.kind != GroupKind::Baseline).map(|g| g.id).collect();
+        let mut is_channel_changed = false;
         section(ui, &t, "Trace elements", |ui| {
             let e = &mut self.session.settings.te;
             form_row(ui, &t, "Calibration ref.", |ui| {
@@ -572,9 +779,10 @@ impl TraceApp {
                     let text = e.is_channel.clone().unwrap_or_else(|| "Choose…".to_string());
                     egui::ComboBox::from_id_salt("is_channel").selected_text(text).width(178.0).show_ui(ui, |ui| {
                         for c in &channels {
-                            if ui.selectable_label(e.is_channel.as_deref() == Some(c), c).clicked() {
+                            if ui.selectable_label(e.is_channel.as_deref() == Some(c), c).clicked() && e.is_channel.as_deref() != Some(c) {
                                 e.is_channel = Some(c.clone());
                                 changed = true;
+                                is_channel_changed = true;
                             }
                         }
                     });
@@ -651,6 +859,10 @@ impl TraceApp {
                 });
             }
         });
+        // a new internal-standard element: the reference materials take its accepted content
+        if is_channel_changed {
+            self.read_reference_is(false);
+        }
         if self.session.settings.te.use_internal_standard {
             let element = self.is_element();
             let (f, unit) = self.is_unit();
@@ -685,6 +897,13 @@ impl TraceApp {
                     {
                         self.request_is_from_epma = true;
                     }
+                    if ui
+                        .button("Read reference-material values")
+                        .on_hover_text(format!("Every group whose reference material has an accepted {element} content uses it (typed values of those groups and their spots are replaced). Groups named like a material of the list (e.g. BCR2 for BCR-2G) are made reference materials first."))
+                        .clicked()
+                    {
+                        self.read_reference_is(true);
+                    }
                     if ui.button("Import a table…").on_hover_text(format!("A CSV file: spot label, value in {unit}; labels must match exactly")).clicked() {
                         if let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file() {
                             let result = std::fs::read_to_string(&path)
@@ -706,30 +925,7 @@ impl TraceApp {
                 });
                 ui.add_space(4.0);
                 ui.label(RichText::new("Per group").strong());
-                for id in te_ids.iter().copied() {
-                    let rm_value = self.session.rm_of(id).and_then(|m| m.get(&element)).map(|v| v.value);
-                    if let Some(g) = self.session.groups.iter_mut().find(|g| g.id == id) {
-                        form_row(ui, &t, &g.name.clone(), |ui| {
-                            let mut on = g.is_ppm.is_some();
-                            if ui.checkbox(&mut on, "").changed() {
-                                g.is_ppm = if on { Some(rm_value.unwrap_or(100000.0)) } else { None };
-                                changed = true;
-                            }
-                            if let Some(v) = &mut g.is_ppm {
-                                let mut shown = *v / f;
-                                let sp = shown.abs().max(1e-3) * 1e-3;
-                                if ui.add(egui::DragValue::new(&mut shown).speed(sp).max_decimals(4).range(0.0..=1e6)).changed() {
-                                    *v = shown * f;
-                                    changed = true;
-                                }
-                            } else if let Some(v) = rm_value {
-                                ui.label(RichText::new(format!("{} accepted", fmt_sig(v / f, 5))).color(t.dim));
-                            } else {
-                                ui.label(RichText::new("not set").color(t.warn));
-                            }
-                        });
-                    }
-                }
+                changed |= self.is_group_grid(ui, &te_ids, &element, f);
                 ui.add_space(4.0);
                 let sample_groups: Vec<u64> = self.session.groups.iter().filter(|g| g.kind == GroupKind::Sample).map(|g| g.id).collect();
                 let n_spots = self.session.selections.iter().filter(|s| sample_groups.contains(&s.group)).count();

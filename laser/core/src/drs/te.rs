@@ -23,6 +23,9 @@ pub struct TeValue {
     pub lod_longerich: f64,
     pub lod_howell: f64,
     pub lod_pettke: f64,
+    /// The internal standard's uncertainty in this content (2s, µg/g); part of
+    /// `prop2s` and `rminc2s`. Zero when none is given.
+    pub is2s: f64,
     /// Below the limit chosen in the settings.
     pub below_lod: bool,
     /// Calculated without an internal standard.
@@ -61,6 +64,21 @@ pub struct TeModel {
     pub dwell_estimated: bool,
     /// Dwell time of each channel (s): its own value, else `dwell_s`.
     pub dwells: Vec<f64>,
+    /// Internal-standard contents found from the sum of oxides, by selection id.
+    pub derived_is: std::collections::BTreeMap<u64, DerivedIs>,
+}
+
+/// An internal-standard content found from the sum of oxides of a spot.
+#[derive(Clone, Debug, Default)]
+pub struct DerivedIs {
+    /// Internal-standard content (µg/g of its element).
+    pub ppm: f64,
+    /// Relative 2s from the counting scatter of all elements of the sum.
+    pub rel2s: f64,
+    /// The total the oxides were scaled to (wt%).
+    pub total: f64,
+    /// Each oxide of the sum with its content (wt%), largest first.
+    pub oxides: Vec<(String, f64)>,
 }
 
 impl TeModel {
@@ -68,6 +86,31 @@ impl TeModel {
     pub fn dwell(&self, channel: usize) -> f64 {
         self.dwells.get(channel).copied().filter(|d| *d > 0.0).unwrap_or(self.dwell_s)
     }
+}
+
+/// Internal-standard content of a selection: its own typed value, else the one
+/// from the sum of oxides (when its group uses it), else its group's or its
+/// reference material's (`Session::is_value`).
+pub fn is_value_of(session: &Session, model: &TeModel, s: &Selection, element: &str) -> Option<f64> {
+    if s.is_ppm.is_none() {
+        if let Some(d) = model.derived_is.get(&s.id) {
+            return Some(d.ppm);
+        }
+        if session.group_of(s).is_some_and(|g| g.oxide_total.is_some()) {
+            return None;
+        }
+    }
+    session.is_value(s, element)
+}
+
+/// Relative 2s of a selection's internal-standard content: the typed
+/// uncertainty (the spot's, else its group's) and, from the sum of oxides,
+/// the counting scatter of the elements summed.
+pub fn is_rel2s_of(session: &Session, model: &TeModel, s: &Selection) -> f64 {
+    let group = session.group_of(s);
+    let typed = s.is_unc_pct.or(group.and_then(|g| g.is_unc_pct)).unwrap_or(0.0).max(0.0) / 100.0;
+    let counted = if s.is_ppm.is_none() { model.derived_is.get(&s.id).map_or(0.0, |d| d.rel2s) } else { 0.0 };
+    (typed * typed + counted * counted).sqrt()
 }
 
 fn element_of(session: &Session, channel: usize) -> Option<String> {
@@ -106,7 +149,7 @@ pub fn sweep_ppm(session: &Session, red: &Reduction, s: &Selection, channel: usi
     let times = &time[range];
     let signal = sweep_signal(session, red, s, channel, model.is_channel);
     let factor = match model.is_channel {
-        Some(is) => session.is_value(s, &element_of(session, is)?)?,
+        Some(is) => is_value_of(session, model, s, &element_of(session, is)?)?,
         None => 1.0,
     };
     Some(
@@ -118,6 +161,79 @@ pub fn sweep_ppm(session: &Session, red: &Reduction, s: &Selection, channel: usi
     )
 }
 
+/// Content ratio to the internal standard per sweep (or semi-quantitative
+/// content without one): the sweep values before the internal-standard content.
+fn sweep_relative(session: &Session, red: &Reduction, model: &TeModel, s: &Selection, channel: usize) -> Option<Vec<f64>> {
+    let cal = model.calibrations.get(channel)?.as_ref()?;
+    let range = session.inputs.range(s.start, s.end);
+    let times = &session.inputs.time[range];
+    let signal = sweep_signal(session, red, s, channel, model.is_channel);
+    Some(signal.iter().zip(times).map(|(v, t)| v / cal.curve.eval(*t)).collect())
+}
+
+/// The internal-standard content of a spot from the sum of oxides: with
+/// r_i the content of element i relative to the internal standard and g_i its
+/// oxide per element mass, C_is = total·10⁴ / Σ g_i·r_i (one channel per
+/// element, the one with most counts; elements without an oxide are left out).
+pub fn oxide_sum_is(session: &Session, red: &Reduction, model: &TeModel, s: &Selection, result: &SelResult, total_wt: f64) -> Result<DerivedIs, String> {
+    let Some(is) = model.is_channel else {
+        return Err("the sum of oxides needs an internal-standard channel (any element measured in every spot; it only links the elements)".into());
+    };
+    let k = session.settings.outlier_k;
+    let start = session.inputs.range(s.start, s.end).start;
+    // the channel of each element with the most counts
+    let mut best: std::collections::BTreeMap<String, usize> = Default::default();
+    for (c, cal) in model.calibrations.iter().enumerate() {
+        if cal.is_none() {
+            continue;
+        }
+        let Some(e) = element_of(session, c) else { continue };
+        if crate::oxides::sum_oxide(&e).is_none() {
+            continue;
+        }
+        let counts = |c: usize| result.cps.get(c).map_or(f64::NEG_INFINITY, |m| m.mean);
+        let entry = best.entry(e.clone()).or_insert(c);
+        if c == is || (*entry != is && counts(c) > counts(*entry)) {
+            *entry = c;
+        }
+    }
+    let is_element = element_of(session, is).unwrap_or_default();
+    if !best.contains_key(&is_element) {
+        return Err(format!("the internal-standard element {is_element} has no oxide in the sum"));
+    }
+    let mut sum = 0.0;
+    let mut var = 0.0;
+    let mut parts: Vec<(String, f64)> = Vec::new();
+    for (element, c) in &best {
+        let Some(values) = sweep_relative(session, red, model, s, *c) else { continue };
+        let mut keep = stats::outlier_mask(&values, k);
+        for cut in result.cuts.iter().filter(|x| x.channel == *c) {
+            for i in &cut.sweeps {
+                if let Some(j) = i.checked_sub(start).filter(|j| *j < keep.len()) {
+                    keep[j] = false;
+                }
+            }
+        }
+        let m = stats::mean_se_masked(&values, &keep);
+        if m.n == 0 || !m.mean.is_finite() {
+            continue;
+        }
+        let (oxide, g) = crate::oxides::sum_oxide(element).expect("checked above");
+        // a content below zero (an element at background) adds nothing
+        let r = m.mean.max(0.0);
+        sum += g * r;
+        var += (g * m.se2).powi(2);
+        parts.push((oxide.to_string(), g * r));
+    }
+    if !(sum > 0.0) {
+        return Err("no element of the sum has a content".into());
+    }
+    let ppm = total_wt * 1e4 / sum;
+    let mut oxides: Vec<(String, f64)> = parts.into_iter().map(|(o, v)| (o, v * ppm / 1e4)).collect();
+    oxides.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Ok(DerivedIs { ppm, rel2s: var.sqrt() / sum, total: total_wt, oxides })
+}
+
 /// Concentration per sweep over any range of a selection's firing, for display.
 pub fn ppm_over(session: &Session, red: &Reduction, s: &Selection, channel: usize, range: std::ops::Range<usize>) -> Option<Vec<f64>> {
     let model = red.te.as_ref()?;
@@ -127,7 +243,7 @@ pub fn ppm_over(session: &Session, red: &Reduction, s: &Selection, channel: usiz
     }
     let signal = signal_over(session, red, range.clone(), channel, model.is_channel);
     let factor = match model.is_channel {
-        Some(is) => session.is_value(s, &element_of(session, is)?)?,
+        Some(is) => is_value_of(session, model, s, &element_of(session, is)?)?,
         None => 1.0,
     };
     let times = &session.inputs.time[range];
@@ -163,6 +279,7 @@ pub fn run(session: &Session, out: &mut Reduction) {
         dwell_s,
         dwell_estimated,
         dwells: inputs.channels.iter().map(|c| settings.dwell_per_channel.get(&c.name).copied().filter(|d| *d > 0.0).unwrap_or(dwell_s)).collect(),
+        derived_is: Default::default(),
     };
     let k = session.settings.outlier_k;
     let mut missing: Vec<String> = Vec::new();
@@ -248,6 +365,33 @@ pub fn run(session: &Session, out: &mut Reduction) {
         ));
     }
     out.te = Some(model);
+    // Internal-standard contents from the sum of oxides (groups that use it).
+    let mut derived = std::collections::BTreeMap::new();
+    let mut failed: Vec<String> = Vec::new();
+    if let Some(model) = out.te.as_ref() {
+        for (index, s) in session.selections.iter().enumerate() {
+            if s.excluded || s.is_ppm.is_some() {
+                continue;
+            }
+            let Some(total) = session.group_of(s).filter(|g| g.kind != GroupKind::Baseline).and_then(|g| g.oxide_total) else { continue };
+            match oxide_sum_is(session, out, model, s, &out.selections[index], total) {
+                Ok(d) => {
+                    derived.insert(s.id, d);
+                }
+                Err(e) => {
+                    if !failed.contains(&e) {
+                        failed.push(e);
+                    }
+                }
+            }
+        }
+    }
+    for e in failed {
+        out.warnings.push(format!("Trace elements, sum of oxides: {e}."));
+    }
+    if let Some(model) = out.te.as_mut() {
+        model.derived_is = derived;
+    }
     // Per selection and channel.
     let results: Vec<(usize, Vec<Option<TeValue>>)> = session
         .selections
@@ -259,9 +403,9 @@ pub fn run(session: &Session, out: &mut Reduction) {
     let mut no_is = 0;
     for (index, values) in results {
         if values.iter().all(Option::is_none)
-            && is_element
-                .as_ref()
-                .is_some_and(|e| session.is_value(&session.selections[index], e).is_none())
+            && is_element.as_ref().is_some_and(|e| {
+                out.te.as_ref().is_some_and(|m| is_value_of(session, m, &session.selections[index], e).is_none())
+            })
         {
             no_is += 1;
         }
@@ -318,9 +462,10 @@ fn select_values(session: &Session, red: &Reduction, s: &Selection, result: &Sel
     let mid = 0.5 * (s.start + s.end);
     let is_info = model.is_channel.and_then(|i| {
         let element = element_of(session, i)?;
-        let value = session.is_value(s, &element)?;
+        let value = is_value_of(session, model, s, &element)?;
         Some((i, value))
     });
+    let is_rel2s = if model.is_channel.is_some() { is_rel2s_of(session, model, s) } else { 0.0 };
     (0..session.inputs.channels.len())
         .map(|channel| {
             let cal = model.calibrations[channel].as_ref()?;
@@ -343,7 +488,9 @@ fn select_values(session: &Session, red: &Reduction, s: &Selection, result: &Sel
                 return None;
             }
             let excess = 2.0 * cal.excess * m.mean.abs();
-            let prop = (m.se2.powi(2) + excess * excess).sqrt();
+            // every content scales with the internal-standard content
+            let is2s = is_rel2s * m.mean.abs();
+            let prop = (m.se2.powi(2) + excess * excess + is2s * is2s).sqrt();
             let rm = cal.rm_rel2s * m.mean.abs();
             // Sensitivity in CPS per ppm at this selection.
             let sensitivity = match is_info {
@@ -381,6 +528,7 @@ fn select_values(session: &Session, red: &Reduction, s: &Selection, result: &Sel
                 lod_longerich,
                 lod_howell,
                 lod_pettke,
+                is2s,
                 below_lod: m.mean < chosen,
                 semi_quant: model.is_channel.is_none(),
             })

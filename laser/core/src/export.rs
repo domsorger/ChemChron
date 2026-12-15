@@ -411,6 +411,30 @@ pub fn metadata_rows(session: &Session, red: &Reduction) -> Vec<(String, String)
             |i| inputs.channels[i].name.clone(),
         );
         push("Trace elements: internal standard", name);
+        for g in &session.groups {
+            if let Some(total) = g.oxide_total {
+                let n = session.selections.iter().filter(|x| x.group == g.id && te.derived_is.contains_key(&x.id)).count();
+                push(
+                    &format!("Trace elements: {} internal-standard content", g.name),
+                    format!("from the sum of oxides = {total} wt% (all measured elements as oxides, iron as FeO; {n} spots)"),
+                );
+            }
+            if let Some(u) = g.is_unc_pct {
+                push(
+                    &format!("Trace elements: {} internal-standard uncertainty", g.name),
+                    format!("± {u} % (2s, relative), included in Prop2s and RMInc2s of every content"),
+                );
+            }
+        }
+        if session.selections.iter().any(|x| x.is_ppm.is_some() && x.is_unc_pct.is_some()) {
+            push("Trace elements: internal-standard uncertainty per spot", "typed for some spots, included in Prop2s and RMInc2s".to_string());
+        }
+        if !s.te.channel_group.is_empty() {
+            push(
+                "Trace elements: calibration per element",
+                s.te.channel_group.iter().map(|(c, g)| format!("{c}: {}", session.group(*g).map_or("?", |g| g.name.as_str()))).collect::<Vec<_>>().join(", "),
+            );
+        }
         if let Some(g) = s.te.primary_group.and_then(|g| session.group(g)) {
             push("Trace elements: calibration reference", g.name.clone());
         }

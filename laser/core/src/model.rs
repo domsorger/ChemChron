@@ -171,6 +171,14 @@ pub struct Group {
     /// matrix, otherwise monazite). Sent with the results.
     #[serde(default)]
     pub mineral: Option<String>,
+    /// Uncertainty of this group's internal-standard contents, relative 2s in %
+    /// (e.g. the EPMA uncertainty), added to every content of its spots.
+    #[serde(default)]
+    pub is_unc_pct: Option<f64>,
+    /// The spots' internal-standard contents come from the sum of oxides:
+    /// all measured elements as oxides add up to this total (wt%).
+    #[serde(default)]
+    pub oxide_total: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +203,9 @@ pub struct Selection {
     pub laser_on: Option<f64>,
     /// Internal-standard content in ppm for this selection, overriding its group.
     pub is_ppm: Option<f64>,
+    /// Uncertainty of this spot's own internal-standard content, relative 2s in %.
+    #[serde(default)]
+    pub is_unc_pct: Option<f64>,
     /// Parts of the signal left out for some elements only (inclusions, by hand).
     #[serde(default)]
     pub cutouts: Vec<Cutout>,
@@ -789,6 +800,8 @@ impl Session {
             color,
             th_u_melt: None,
             mineral: None,
+            is_unc_pct: None,
+            oxide_total: None,
         });
         id
     }
@@ -910,10 +923,19 @@ impl Session {
                 .map(|(id, _)| *id);
         }
         if self.settings.te.is_channel.is_none() {
-            // The usual internal standards, in this order when the unknowns
-            // can't tell; otherwise the one most abundant in the unknowns,
-            // estimated against the calibration glass (Ce in monazite, Si in
-            // garnet or zircon, Ca in apatite, ...).
+            // Si (typed as SiO2) is the default internal standard whenever it
+            // was measured: Si29, else another Si isotope.
+            if let Some(ch) = inputs.find_isotope("Si", 29).or_else(|| {
+                inputs.channels.iter().position(|c| c.isotope.as_ref().is_some_and(|i| i.element == "Si") && !c.is_empty_signal())
+            }) {
+                self.settings.te.is_channel = Some(inputs.channels[ch].name.clone());
+            }
+        }
+        if self.settings.te.is_channel.is_none() {
+            // Without Si: the usual internal standards, in this order when the
+            // unknowns can't tell; otherwise the one most abundant in the
+            // unknowns, estimated against the calibration glass (Ce in
+            // monazite, Ca in apatite, ...).
             let candidates: Vec<(&str, usize)> = [("Ce", 140), ("Si", 29), ("Ca", 43), ("P", 31)]
                 .iter()
                 .filter_map(|(e, m)| inputs.find_isotope(e, *m).map(|i| (*e, i)))

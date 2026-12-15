@@ -134,6 +134,7 @@ pub fn apply_windows(session: &mut Session, windows: Vec<Window>) -> usize {
             laser_on,
             is_ppm: None,
             cutouts: Vec::new(),
+            is_unc_pct: None,
             x: None,
             y: None,
             spot_size: None,
@@ -150,6 +151,114 @@ pub fn apply_windows(session: &mut Session, windows: Vec<Window>) -> usize {
 /// value, matched by exact label; `to_ppm` turns the table's unit into element ppm.
 pub fn apply_is_table(session: &mut Session, text: &str) -> Result<(usize, Vec<String>), String> {
     apply_is_table_in(session, text, 1.0)
+}
+
+/// What reading the reference materials' internal-standard values did.
+#[derive(Clone, Debug, Default)]
+pub struct ReadIs {
+    /// The internal-standard element.
+    pub element: String,
+    /// Groups that now use the accepted value: (group, value in µg/g).
+    pub set: Vec<(String, f64)>,
+    /// Groups linked to a reference material by name: (group, material).
+    pub linked: Vec<(String, String)>,
+    /// Spots of those groups whose own typed value was removed.
+    pub spots_cleared: usize,
+    /// Reference-material groups whose material has no value for the element.
+    pub without: Vec<String>,
+}
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+/// The reference material a group name stands for: by name or alternative
+/// name, or for a glass also without its trailing "G" ("BCR2" for BCR-2G).
+pub fn material_for_name<'a>(rms: &'a [crate::refmat::ReferenceMaterial], name: &str) -> Option<&'a crate::refmat::ReferenceMaterial> {
+    let wanted = squash(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    rms.iter().find(|m| m.matches_label(name)).or_else(|| {
+        rms.iter().find(|m| {
+            m.matrix.eq_ignore_ascii_case("glass")
+                && std::iter::once(&m.name).chain(m.aliases.iter()).any(|n| {
+                    let n = squash(n);
+                    n.len() > 2 && n.strip_suffix('g') == Some(wanted.as_str())
+                })
+        })
+    })
+}
+
+/// Internal-standard contents of the reference materials from their accepted
+/// values: every group whose material has a value for the internal-standard
+/// element uses it (a typed group value, a sum of oxides and the spots' own
+/// values are removed). With `link`, groups without a material whose name
+/// stands for one in the list are made reference materials first.
+pub fn read_reference_is(session: &mut Session, link: bool) -> Result<ReadIs, String> {
+    let element = session
+        .settings
+        .te
+        .is_channel
+        .as_ref()
+        .and_then(|n| session.inputs.channel_index(n))
+        .and_then(|i| session.inputs.channels[i].isotope.as_ref().map(|x| x.element.clone()))
+        .ok_or_else(|| "Choose the internal-standard channel first.".to_string())?;
+    let mut out = ReadIs { element: element.clone(), ..Default::default() };
+    if link {
+        let rms = session.rms.clone();
+        for g in session.groups.iter_mut().filter(|g| g.kind != GroupKind::Baseline && g.rm.is_none()) {
+            if let Some(m) = material_for_name(&rms, &g.name) {
+                g.rm = Some(m.name.clone());
+                g.kind = GroupKind::ReferenceMaterial;
+                out.linked.push((g.name.clone(), m.name.clone()));
+            }
+        }
+    }
+    let mut ids = Vec::new();
+    for g in session.groups.iter().filter(|g| g.kind != GroupKind::Baseline) {
+        let Some(m) = session.rm_of(g.id) else { continue };
+        match m.get(&element).map(|v| v.value).filter(|v| *v > 0.0) {
+            Some(v) => {
+                ids.push(g.id);
+                out.set.push((g.name.clone(), v));
+            }
+            None if g.kind == GroupKind::ReferenceMaterial => out.without.push(g.name.clone()),
+            None => {}
+        }
+    }
+    for g in session.groups.iter_mut().filter(|g| ids.contains(&g.id)) {
+        g.is_ppm = None;
+        g.oxide_total = None;
+    }
+    for s in session.selections.iter_mut().filter(|s| ids.contains(&s.group) && s.inclusion.is_none()) {
+        if s.is_ppm.take().is_some() {
+            out.spots_cleared += 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Switches a group between one internal-standard value for all its spots and
+/// a value of their own for each spot. To each spot: every spot without its
+/// own value gets the value it has now (`inherited`, by selection id: the
+/// group's typed or accepted value, or its sum of oxides), else 100 000.
+/// Back to the group: every spot's own value is removed. Inclusion analyses
+/// keep theirs. Returns how many spots changed.
+pub fn set_each_spot_is(session: &mut Session, group: u64, each: bool, inherited: &std::collections::BTreeMap<u64, Option<f64>>) -> usize {
+    let mut n = 0;
+    for s in session.selections.iter_mut().filter(|s| s.group == group && s.inclusion.is_none()) {
+        if each {
+            if s.is_ppm.is_none() {
+                s.is_ppm = Some(inherited.get(&s.id).copied().flatten().unwrap_or(100000.0));
+                n += 1;
+            }
+        } else if s.is_ppm.take().is_some() {
+            s.is_unc_pct = None;
+            n += 1;
+        }
+    }
+    n
 }
 
 pub fn apply_is_table_in(session: &mut Session, text: &str, to_ppm: f64) -> Result<(usize, Vec<String>), String> {

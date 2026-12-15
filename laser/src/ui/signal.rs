@@ -82,6 +82,8 @@ pub struct SignalState {
     pub mix_element: String,
     /// Keep the mixing line scrolled into view (screenshot tour).
     pub show_mixing: bool,
+    /// Channels of a new element ratio (numerator, denominator).
+    pub ratio_pair: (usize, usize),
     /// Live concordia window: false = around the analysis, true = its whole group.
     pub live_group_view: bool,
     mark_anchor: Option<u64>,
@@ -115,6 +117,7 @@ impl Default for SignalState {
             show_host_scan: false,
             mix_element: String::new(),
             show_mixing: false,
+            ratio_pair: (0, 1),
             live_group_view: false,
             mark_anchor: None,
             move_target: None,
@@ -262,6 +265,7 @@ fn key_color(key: SeriesKey) -> Color32 {
         SeriesKey::RatioRaw(k) | SeriesKey::RatioDownhole(k) | SeriesKey::RatioFinal(k) | SeriesKey::Age(k) => {
             series_color(k as usize + 1)
         }
+        SeriesKey::CountRatio(a, b) | SeriesKey::ContentRatio(a, b) => series_color(a * 7 + b + 3),
     }
 }
 
@@ -365,6 +369,61 @@ impl TraceApp {
         });
     }
 
+    /// Any channel over any other: two choices and "Add"; the ratios added are
+    /// listed to tick on and off. `contents`: the calibrated channels (µg/g ratios).
+    fn ratio_adder(&mut self, ui: &mut Ui, names: &[(usize, String, bool)], contents: Option<&[usize]>) {
+        let t = self.theme();
+        let choices: Vec<usize> = match contents {
+            Some(c) => c.to_vec(),
+            None => names.iter().filter(|n| !n.2).map(|n| n.0).collect(),
+        };
+        if choices.len() < 2 {
+            return;
+        }
+        let make = |a: usize, b: usize| if contents.is_some() { SeriesKey::ContentRatio(a, b) } else { SeriesKey::CountRatio(a, b) };
+        let (mut a, mut b) = self.signal.ratio_pair;
+        if !choices.contains(&a) {
+            a = choices[0];
+        }
+        if !choices.contains(&b) || b == a {
+            b = *choices.iter().find(|c| **c != a).unwrap_or(&choices[0]);
+        }
+        let salt = if contents.is_some() { "content" } else { "count" };
+        ui.horizontal_wrapped(|ui| {
+            for (side, value) in [("num", &mut a), ("den", &mut b)] {
+                let text = names.get(*value).map_or("–", |n| n.1.as_str()).to_string();
+                egui::ComboBox::from_id_salt(("ratio_pick", salt, side)).selected_text(text).width(70.0).show_ui(ui, |ui| {
+                    for c in &choices {
+                        ui.selectable_value(value, *c, names[*c].1.as_str());
+                    }
+                });
+                if side == "num" {
+                    ui.label("/");
+                }
+            }
+            let key = make(a, b);
+            let exists = self.signal.picks.contains(&key);
+            if ui.add_enabled(a != b && !exists, egui::Button::new("Add")).on_hover_text("Show this ratio through the signal, in a strip of its own").clicked() {
+                self.signal.picks.push(key);
+            }
+        });
+        self.signal.ratio_pair = (a, b);
+        let listed: Vec<SeriesKey> = self
+            .signal
+            .picks
+            .iter()
+            .copied()
+            .filter(|k| matches!((k, contents.is_some()), (SeriesKey::CountRatio(..), false) | (SeriesKey::ContentRatio(..), true)))
+            .collect();
+        if listed.is_empty() {
+            ui.label(RichText::new(if contents.is_some() { "Any content over any other, e.g. La/Yb or Th/U." } else { "Any element over any other, e.g. Zr/Si to see an inclusion, or Ca/Si for zoning." }).color(t.dim).size(11.0));
+        }
+        for k in listed {
+            let label = k.label(&self.session);
+            self.pick_row(ui, k, &label, None);
+        }
+    }
+
     fn signal_channels(&mut self, ui: &mut Ui) {
         let t = self.theme();
         let names: Vec<(usize, String, bool)> = self
@@ -445,9 +504,24 @@ impl TraceApp {
                                 self.pick_row(ui, SeriesKey::Ppm(*c), &name, None);
                             }
                         });
+
                     }
                 }
             });
+            // any element over any other, below the list so it stays in view
+            match tab {
+                ChannelTab::Intermediate => {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Element ratios (counts)").strong());
+                    self.ratio_adder(ui, &names, None);
+                }
+                ChannelTab::Output if te_channels.len() >= 2 => {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Content ratios (µg/g over µg/g)").strong());
+                    self.ratio_adder(ui, &names, Some(&te_channels));
+                }
+                _ => {}
+            }
         });
     }
 
@@ -1489,6 +1563,7 @@ impl TraceApp {
             laser_on: None,
             is_ppm: None,
             cutouts: Vec::new(),
+            is_unc_pct: None,
             x: None,
             y: None,
             spot_size: None,
@@ -1530,6 +1605,7 @@ impl TraceApp {
         }
         let groups: Vec<(u64, String)> = self.session.groups.iter().map(|g| (g.id, g.name.clone())).collect();
         let (is_f, is_unit) = self.is_unit();
+        let derived_is = self.red.te.as_ref().and_then(|te| te.derived_is.get(&id).cloned());
         let te_on = self.session.settings.te.enabled;
         // only U–Pb: cut-outs by hand on the raw U, Th and Pb signals
         let upb_only = !te_on && self.session.settings.upb.enabled;
@@ -1622,8 +1698,17 @@ impl TraceApp {
                         *v = shown * is_f;
                         changed = true;
                     }
+                } else if let Some(d) = &derived_is {
+                    ui.label(RichText::new(format!("{} ± {} % (sum of oxides)", theme::fmt_sig(d.ppm / is_f, 4), theme::fmt_sig(100.0 * d.rel2s, 2))).color(t.dim).size(12.0));
                 }
-            }); }
+            });
+            if s.is_ppm.is_none() {
+                if let Some(d) = &derived_is {
+                    let list: Vec<String> = d.oxides.iter().filter(|o| o.1 >= 0.1).map(|(o, v)| format!("{o} {v:.2}")).collect();
+                    ui.label(RichText::new(format!("Sum of oxides {} wt%: {}", d.total, list.join(", "))).color(t.dim).size(11.5))
+                        .on_hover_text("Every measured element as its oxide (wt%, those of 0.1 % and more), scaled so they add up to the group's total. A major element that is not measured makes all contents too high.");
+                }
+            } }
             // an inclusion analysis is not cut further: its host is subtracted instead
             if by_hand && s.inclusion.is_none() {
                 ui.add_space(4.0);

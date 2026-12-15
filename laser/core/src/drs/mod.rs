@@ -3,6 +3,7 @@
 //! time, each scheme calculates sweep by sweep, and statistics are taken over
 //! each selection afterwards.
 
+pub mod calib;
 pub mod inclusion;
 pub mod qa;
 pub mod te;
@@ -246,6 +247,7 @@ pub fn reduce(session: &Session) -> Reduction {
     if session.settings.te.enabled {
         te::run(session, &mut out);
         inclusion::run(session, &mut out);
+        calib::flag_spots(session, &mut out);
     }
     if session.settings.upb.enabled {
         upb::run(session, &mut out);
@@ -270,6 +272,11 @@ pub enum SeriesKey {
     RatioDownhole(upb::RatioKind),
     RatioFinal(upb::RatioKind),
     Age(upb::RatioKind),
+    /// Counts of one channel over another's (both minus baseline), within the
+    /// analyses' laser firings: any element over any element.
+    CountRatio(usize, usize),
+    /// Content of one channel over another's (µg/g over µg/g).
+    ContentRatio(usize, usize),
 }
 
 impl SeriesKey {
@@ -286,6 +293,8 @@ impl SeriesKey {
             SeriesKey::RatioDownhole(r) => format!("{} down-hole corrected", r.key()),
             SeriesKey::RatioFinal(r) => format!("{} final", r.key()),
             SeriesKey::Age(r) => format!("{} age (Ma)", r.key()),
+            SeriesKey::CountRatio(a, b) => format!("{}/{} counts", name(*a), name(*b)),
+            SeriesKey::ContentRatio(a, b) => format!("{}/{} (µg/g over µg/g)", name(*a), name(*b)),
         }
     }
 
@@ -296,6 +305,18 @@ impl SeriesKey {
             SeriesKey::Raw(_) | SeriesKey::TotalBeam | SeriesKey::BaselineCurve(_) | SeriesKey::Subtracted(_)
         )
     }
+}
+
+/// The sweep ranges of the analyses' laser firings (selections where no index channel tells).
+fn firing_ranges(session: &Session, red: &Reduction) -> Vec<Range<usize>> {
+    let inputs = &session.inputs;
+    let index = session.settings.upb.index_channel.as_ref().and_then(|name| inputs.channel_index(name));
+    session
+        .selections
+        .iter()
+        .filter(|s| session.group_of(s).is_some_and(|g| g.kind != GroupKind::Baseline))
+        .map(|s| index.and_then(|i| upb::ablation_range(session, red, s, i)).unwrap_or_else(|| inputs.range(s.start, s.end)))
+        .collect()
 }
 
 /// Calculate a whole series. Ratios, ages, beam seconds and contents cover each
@@ -311,6 +332,22 @@ pub fn series(session: &Session, red: &Reduction, key: SeriesKey) -> Vec<f64> {
             None => vec![0.0; n],
         },
         SeriesKey::Subtracted(c) => subtracted(session, red, c, 0..n),
+        SeriesKey::CountRatio(a, b) => {
+            let mut out = vec![f64::NAN; n];
+            for range in firing_ranges(session, red) {
+                let x = subtracted(session, red, a, range.clone());
+                let y = subtracted(session, red, b, range.clone());
+                for (k, i) in range.enumerate() {
+                    out[i] = if y[k] > 0.0 { x[k] / y[k] } else { f64::NAN };
+                }
+            }
+            out
+        }
+        SeriesKey::ContentRatio(a, b) => {
+            let x = series(session, red, SeriesKey::Ppm(a));
+            let y = series(session, red, SeriesKey::Ppm(b));
+            x.iter().zip(&y).map(|(p, q)| if *q > 0.0 { p / q } else { f64::NAN }).collect()
+        }
         SeriesKey::Ppm(c) => {
             let mut out = vec![f64::NAN; n];
             let index = session
