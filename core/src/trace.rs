@@ -43,11 +43,11 @@ pub fn canonical_order<I: IntoIterator<Item = String>>(els: I) -> Vec<String> {
     head
 }
 
-/// `<El>_ppm`, `<El>_2s_ppm` or `<El>_LOD_ppm`: (element, kind).
+/// `<El>_ppm`, `<El>_2s_ppm`, `<El>_2s_rel` (2σ in % of the content) or `<El>_LOD_ppm`: (element, kind).
 pub fn trace_field(key: &str) -> Option<(&str, &str)> {
     let (el, kind) = key.split_once('_')?;
     let ok_el = el.len() <= 2 && el.chars().next()?.is_ascii_uppercase() && el.chars().skip(1).all(|c| c.is_ascii_lowercase());
-    if ok_el && matches!(kind, "ppm" | "2s_ppm" | "LOD_ppm") {
+    if ok_el && matches!(kind, "ppm" | "2s_ppm" | "2s_rel" | "LOD_ppm") {
         Some((el, kind))
     } else {
         None
@@ -69,7 +69,7 @@ pub fn trace_elements_in_rows(rows: &[Row]) -> Vec<String> {
 }
 
 pub fn trace_columns(els: &[String]) -> Vec<String> {
-    els.iter().flat_map(|e| [format!("{e}_ppm"), format!("{e}_2s_ppm"), format!("{e}_LOD_ppm")]).collect()
+    els.iter().flat_map(|e| [format!("{e}_ppm"), format!("{e}_2s_ppm"), format!("{e}_2s_rel"), format!("{e}_LOD_ppm")]).collect()
 }
 
 pub fn trace_fields(row: &Row) -> Vec<(String, Value)> {
@@ -523,6 +523,11 @@ pub fn trace_update_for_row(row: &Row, rec: &TraceRecord, source: &str) -> Row {
     for (el, e) in &rec.values {
         set(&mut up, &format!("{el}_ppm"), jopt(e.ppm));
         set(&mut up, &format!("{el}_2s_ppm"), jopt(e.s2));
+        let rel = match (e.ppm, e.s2) {
+            (Some(p), Some(u)) if p > 0.0 && u.is_finite() && !e.bdl => Some(100.0 * u / p),
+            _ => None,
+        };
+        set(&mut up, &format!("{el}_2s_rel"), jopt(rel));
         set(&mut up, &format!("{el}_LOD_ppm"), jopt(e.lod));
         if e.bdl {
             flags.push(el.clone());
@@ -540,6 +545,21 @@ pub fn trace_update_for_row(row: &Row, rec: &TraceRecord, source: &str) -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn laser_contents_bring_their_relative_uncertainty() {
+        let mut values = BTreeMap::new();
+        values.insert("La".to_string(), Entry { ppm: Some(20.0), s2: Some(1.0), lod: Some(0.01), bdl: false });
+        values.insert("Lu".to_string(), Entry { ppm: None, s2: None, lod: Some(0.02), bdl: true });
+        let rec = TraceRecord { label: "x".into(), key: "x".into(), values };
+        let up = trace_update_for_row(&Row::new(), &rec, "laser");
+        assert_eq!(num(&up, "La_2s_rel"), Some(5.0));
+        assert_eq!(num(&up, "Lu_2s_rel"), None);
+        assert_eq!(num(&up, "Lu_LOD_ppm"), Some(0.02));
+        assert_eq!(trace_columns(&["La".to_string()]), ["La_ppm", "La_2s_ppm", "La_2s_rel", "La_LOD_ppm"]);
+        assert_eq!(crate::columns::display_name("La_2s_rel"), "La 2σ (%)");
+        assert!(parse_header("La139 Prop2s %").is_none(), "a laser export's % column is not read as a 2s");
+    }
+
     #[test]
     fn headers() {
         let h = parse_header("Lu175_ppm_mean").unwrap();

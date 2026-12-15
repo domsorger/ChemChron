@@ -922,7 +922,7 @@ fn page_tables(app: &mut ChemApp, ui: &mut Ui, composition: bool) {
     let refs_view = app.epma.show_refs;
     let cols = if composition { columns::mineral_columns(&app.data.active, &app.data.trace, refs_view) } else { columns::age_columns(refs_view, false) };
     let cols: Vec<String> = if app.settings.show_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")).collect() };
-    let cols: Vec<String> = if app.settings.show_te_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_ppm") && !c.ends_with("_LOD_ppm")).collect() };
+    let cols: Vec<String> = if app.settings.show_te_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_ppm") && !c.ends_with("_2s_rel") && !c.ends_with("_LOD_ppm")).collect() };
     let subset: Vec<usize> =
         app.data.rows.iter().enumerate().filter(|(_, r)| truthy(r, "Is_Reference") == refs_view && !truthy(r, "No_EPMA")).map(|(i, _)| i).collect();
     let cols = columns::keep_for_minerals(cols, subset.iter().map(|i| &app.data.rows[*i]));

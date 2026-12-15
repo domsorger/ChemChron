@@ -2584,6 +2584,1074 @@
         }
       }
     },
+    "GSD-2G": {
+      "name": "GSD-2G synthetic basalt glass (USGS), G-probe 20",
+      "age": "",
+      "age_2s": "",
+      "source": "",
+      "aliases": [],
+      "laser": {
+        "name": "GSD-2G",
+        "aliases": [],
+        "matrix": "Glass",
+        "source": "G-probe 20 Summary Report, S. Wilson, Oct 2018: target = study median (30 labs); 2s = 2 x s.d.m. (2 x Ha where s.d.m. is not below the value)",
+        "confirmed": false,
+        "values": {
+          "Si": {
+            "value": 261022.0,
+            "unc2s": 8881.0,
+            "unit": "SiO2"
+          },
+          "Ti": {
+            "value": 6892.51,
+            "unc2s": 959.0,
+            "unit": "TiO2"
+          },
+          "Al": {
+            "value": 70180.0,
+            "unc2s": 5716.0,
+            "unit": "Al2O3"
+          },
+          "Fe": {
+            "value": 92111.1,
+            "unc2s": 42600.0,
+            "unit": "FeO"
+          },
+          "Mg": {
+            "value": 21166.8,
+            "unc2s": 2171.0,
+            "unit": "MgO"
+          },
+          "Ca": {
+            "value": 45883.5,
+            "unc2s": 2430.0,
+            "unit": "CaO"
+          },
+          "Na": {
+            "value": 28932.7,
+            "unc2s": 3709.0,
+            "unit": "Na2O"
+          },
+          "K": {
+            "value": 21749.9,
+            "unc2s": 2490.0,
+            "unit": "K2O"
+          },
+          "P": {
+            "value": 1352.93,
+            "unc2s": 785.6,
+            "unit": "P2O5"
+          },
+          "Ag": {
+            "value": 22.96,
+            "unc2s": 7.04
+          },
+          "As": {
+            "value": 29.02,
+            "unc2s": 14.02
+          },
+          "Au": {
+            "value": 1.25,
+            "unc2s": 0.48
+          },
+          "B": {
+            "value": 40.45,
+            "unc2s": 15.36
+          },
+          "Ba": {
+            "value": 44.6,
+            "unc2s": 10.64
+          },
+          "Be": {
+            "value": 45.24,
+            "unc2s": 11.38
+          },
+          "Bi": {
+            "value": 18.1,
+            "unc2s": 4.42
+          },
+          "Cd": {
+            "value": 2.28,
+            "unc2s": 1.5
+          },
+          "Ce": {
+            "value": 42.47,
+            "unc2s": 8.3
+          },
+          "Co": {
+            "value": 38.79,
+            "unc2s": 21.38
+          },
+          "Cr": {
+            "value": 44.3,
+            "unc2s": 10.5
+          },
+          "Cs": {
+            "value": 32.04,
+            "unc2s": 6.76
+          },
+          "Cu": {
+            "value": 36.96,
+            "unc2s": 10.42
+          },
+          "Dy": {
+            "value": 43.18,
+            "unc2s": 8.06
+          },
+          "Er": {
+            "value": 41.99,
+            "unc2s": 8.06
+          },
+          "Eu": {
+            "value": 41.8,
+            "unc2s": 7.6
+          },
+          "Ga": {
+            "value": 51.32,
+            "unc2s": 10.18
+          },
+          "Gd": {
+            "value": 42.23,
+            "unc2s": 7.5
+          },
+          "Ge": {
+            "value": 35.27,
+            "unc2s": 14.18
+          },
+          "Hf": {
+            "value": 40.32,
+            "unc2s": 7.04
+          },
+          "Ho": {
+            "value": 43.2,
+            "unc2s": 7.88
+          },
+          "In": {
+            "value": 26.96,
+            "unc2s": 8.86
+          },
+          "La": {
+            "value": 39.56,
+            "unc2s": 7.38
+          },
+          "Li": {
+            "value": 42.57,
+            "unc2s": 10.2
+          },
+          "Lu": {
+            "value": 46.4,
+            "unc2s": 7.96
+          },
+          "Mn": {
+            "value": 641.0,
+            "unc2s": 128.0
+          },
+          "Mo": {
+            "value": 39.93,
+            "unc2s": 7.98
+          },
+          "Nb": {
+            "value": 45.67,
+            "unc2s": 9.7
+          },
+          "Nd": {
+            "value": 44.27,
+            "unc2s": 7.3
+          },
+          "Ni": {
+            "value": 45.99,
+            "unc2s": 10.96
+          },
+          "Pb": {
+            "value": 30.67,
+            "unc2s": 6.22
+          },
+          "Pd": {
+            "value": 19.78,
+            "unc2s": 26.18
+          },
+          "Pr": {
+            "value": 42.32,
+            "unc2s": 7.94
+          },
+          "Pt": {
+            "value": 0.51,
+            "unc2s": 0.18
+          },
+          "Rb": {
+            "value": 38.34,
+            "unc2s": 9.62
+          },
+          "Sb": {
+            "value": 39.36,
+            "unc2s": 10.72
+          },
+          "Sc": {
+            "value": 41.93,
+            "unc2s": 10.62
+          },
+          "Sm": {
+            "value": 43.3,
+            "unc2s": 7.64
+          },
+          "Sn": {
+            "value": 28.06,
+            "unc2s": 9.0
+          },
+          "Sr": {
+            "value": 66.27,
+            "unc2s": 12.6
+          },
+          "Ta": {
+            "value": 43.17,
+            "unc2s": 12.96
+          },
+          "Tb": {
+            "value": 42.54,
+            "unc2s": 7.72
+          },
+          "Th": {
+            "value": 43.36,
+            "unc2s": 7.84
+          },
+          "Tl": {
+            "value": 0.31,
+            "unc2s": 0.1
+          },
+          "Tm": {
+            "value": 42.68,
+            "unc2s": 8.98
+          },
+          "U": {
+            "value": 42.1,
+            "unc2s": 7.68
+          },
+          "V": {
+            "value": 44.37,
+            "unc2s": 16.1
+          },
+          "W": {
+            "value": 43.59,
+            "unc2s": 8.82
+          },
+          "Y": {
+            "value": 42.91,
+            "unc2s": 10.66
+          },
+          "Yb": {
+            "value": 46.37,
+            "unc2s": 8.36
+          },
+          "Zn": {
+            "value": 48.44,
+            "unc2s": 15.8
+          },
+          "Zr": {
+            "value": 45.31,
+            "unc2s": 16.18
+          }
+        }
+      }
+    },
+    "GSE-2G": {
+      "name": "GSE-2G synthetic basalt glass (USGS), G-probe 21",
+      "age": "",
+      "age_2s": "",
+      "source": "",
+      "aliases": [],
+      "laser": {
+        "name": "GSE-2G",
+        "aliases": [],
+        "matrix": "Glass",
+        "source": "G-probe 21 Summary Report, S. Wilson, Apr 2019: target = study median (26 labs); 2s = 2 x s.d.m. (2 x Ha where s.d.m. is not below the value)",
+        "confirmed": false,
+        "values": {
+          "Si": {
+            "value": 249476.0,
+            "unc2s": 15990.0,
+            "unit": "SiO2"
+          },
+          "Ti": {
+            "value": 15702.9,
+            "unc2s": 2637.0,
+            "unit": "TiO2"
+          },
+          "Al": {
+            "value": 69544.9,
+            "unc2s": 7410.0,
+            "unit": "Al2O3"
+          },
+          "Fe": {
+            "value": 77031.3,
+            "unc2s": 7151.0,
+            "unit": "FeO"
+          },
+          "Mg": {
+            "value": 21830.1,
+            "unc2s": 2533.0,
+            "unit": "MgO"
+          },
+          "Ca": {
+            "value": 49599.9,
+            "unc2s": 3145.0,
+            "unit": "CaO"
+          },
+          "Na": {
+            "value": 29748.8,
+            "unc2s": 3561.0,
+            "unit": "Na2O"
+          },
+          "K": {
+            "value": 21999.0,
+            "unc2s": 1494.0,
+            "unit": "K2O"
+          },
+          "P": {
+            "value": 1745.71,
+            "unc2s": 1047.0,
+            "unit": "P2O5"
+          },
+          "Ag": {
+            "value": 226.2,
+            "unc2s": 71.4
+          },
+          "As": {
+            "value": 308.5,
+            "unc2s": 115.6
+          },
+          "Au": {
+            "value": 11.0,
+            "unc2s": 2.6
+          },
+          "B": {
+            "value": 340.1,
+            "unc2s": 120.4
+          },
+          "Ba": {
+            "value": 422.0,
+            "unc2s": 315.4
+          },
+          "Be": {
+            "value": 445.8,
+            "unc2s": 128.0
+          },
+          "Bi": {
+            "value": 324.9,
+            "unc2s": 83.0
+          },
+          "Cd": {
+            "value": 215.6,
+            "unc2s": 125.6
+          },
+          "Ce": {
+            "value": 412.4,
+            "unc2s": 81.4
+          },
+          "Co": {
+            "value": 369.0,
+            "unc2s": 121.2
+          },
+          "Cr": {
+            "value": 372.4,
+            "unc2s": 79.0
+          },
+          "Cs": {
+            "value": 308.9,
+            "unc2s": 62.8
+          },
+          "Cu": {
+            "value": 379.6,
+            "unc2s": 107.4
+          },
+          "Dy": {
+            "value": 428.4,
+            "unc2s": 77.2
+          },
+          "Er": {
+            "value": 420.2,
+            "unc2s": 75.8
+          },
+          "Eu": {
+            "value": 416.8,
+            "unc2s": 93.4
+          },
+          "Ga": {
+            "value": 415.5,
+            "unc2s": 78.6
+          },
+          "Gd": {
+            "value": 414.6,
+            "unc2s": 82.0
+          },
+          "Ge": {
+            "value": 332.6,
+            "unc2s": 131.6
+          },
+          "Hf": {
+            "value": 402.6,
+            "unc2s": 73.4
+          },
+          "Ho": {
+            "value": 438.3,
+            "unc2s": 96.8
+          },
+          "In": {
+            "value": 371.6,
+            "unc2s": 202.2
+          },
+          "La": {
+            "value": 391.1,
+            "unc2s": 76.8
+          },
+          "Li": {
+            "value": 416.8,
+            "unc2s": 184.6
+          },
+          "Lu": {
+            "value": 476.0,
+            "unc2s": 84.8
+          },
+          "Mn": {
+            "value": 558.3,
+            "unc2s": 137.0
+          },
+          "Mo": {
+            "value": 387.4,
+            "unc2s": 71.0
+          },
+          "Nb": {
+            "value": 430.1,
+            "unc2s": 72.2
+          },
+          "Nd": {
+            "value": 434.7,
+            "unc2s": 72.6
+          },
+          "Ni": {
+            "value": 428.7,
+            "unc2s": 132.2
+          },
+          "Pb": {
+            "value": 403.8,
+            "unc2s": 80.0
+          },
+          "Pd": {
+            "value": 177.1,
+            "unc2s": 171.8
+          },
+          "Pr": {
+            "value": 411.6,
+            "unc2s": 73.0
+          },
+          "Pt": {
+            "value": 14.0,
+            "unc2s": 24.4
+          },
+          "Rb": {
+            "value": 371.9,
+            "unc2s": 72.4
+          },
+          "Re": {
+            "value": 112.0,
+            "unc2s": 17.62
+          },
+          "Rh": {
+            "value": 16.5,
+            "unc2s": 14.4
+          },
+          "Sb": {
+            "value": 402.4,
+            "unc2s": 99.2
+          },
+          "Sc": {
+            "value": 401.2,
+            "unc2s": 153.8
+          },
+          "Se": {
+            "value": 19.2,
+            "unc2s": 20.4
+          },
+          "Sm": {
+            "value": 434.2,
+            "unc2s": 78.0
+          },
+          "Sn": {
+            "value": 296.9,
+            "unc2s": 77.8
+          },
+          "Sr": {
+            "value": 445.4,
+            "unc2s": 103.8
+          },
+          "Ta": {
+            "value": 418.1,
+            "unc2s": 100.8
+          },
+          "Tb": {
+            "value": 425.3,
+            "unc2s": 82.2
+          },
+          "Th": {
+            "value": 440.4,
+            "unc2s": 123.6
+          },
+          "Tl": {
+            "value": 5.9,
+            "unc2s": 1.8
+          },
+          "Tm": {
+            "value": 437.3,
+            "unc2s": 99.2
+          },
+          "U": {
+            "value": 405.1,
+            "unc2s": 83.2
+          },
+          "V": {
+            "value": 425.9,
+            "unc2s": 98.4
+          },
+          "W": {
+            "value": 415.2,
+            "unc2s": 143.6
+          },
+          "Y": {
+            "value": 422.5,
+            "unc2s": 80.0
+          },
+          "Yb": {
+            "value": 464.5,
+            "unc2s": 75.0
+          },
+          "Zn": {
+            "value": 437.6,
+            "unc2s": 122.6
+          },
+          "Zr": {
+            "value": 420.1,
+            "unc2s": 96.6
+          }
+        }
+      }
+    },
+    "GSC-2G": {
+      "name": "GSC-2G synthetic basalt glass (USGS), G-probe 22",
+      "age": "",
+      "age_2s": "",
+      "source": "",
+      "aliases": [],
+      "laser": {
+        "name": "GSC-2G",
+        "aliases": [],
+        "matrix": "Glass",
+        "source": "G-probe 22 Summary Report, S. Wilson, Aug 2019: target = study median (31 labs); 2s = 2 x s.d.m. (2 x Ha where s.d.m. is not below the value)",
+        "confirmed": false,
+        "values": {
+          "Si": {
+            "value": 261536.0,
+            "unc2s": 8134.0,
+            "unit": "SiO2"
+          },
+          "Ti": {
+            "value": 4914.66,
+            "unc2s": 839.1,
+            "unit": "TiO2"
+          },
+          "Al": {
+            "value": 70973.9,
+            "unc2s": 4234.0,
+            "unit": "Al2O3"
+          },
+          "Fe": {
+            "value": 94598.5,
+            "unc2s": 3576.0,
+            "unit": "FeO"
+          },
+          "Mg": {
+            "value": 20865.2,
+            "unc2s": 2412.0,
+            "unit": "MgO"
+          },
+          "Ca": {
+            "value": 46526.7,
+            "unc2s": 1715.0,
+            "unit": "CaO"
+          },
+          "Na": {
+            "value": 28265.0,
+            "unc2s": 2819.0,
+            "unit": "Na2O"
+          },
+          "K": {
+            "value": 21002.8,
+            "unc2s": 2158.0,
+            "unit": "K2O"
+          },
+          "P": {
+            "value": 872.857,
+            "unc2s": 523.7,
+            "unit": "P2O5"
+          },
+          "Ag": {
+            "value": 4.7,
+            "unc2s": 1.2
+          },
+          "As": {
+            "value": 3.6,
+            "unc2s": 0.95
+          },
+          "Au": {
+            "value": 1.0,
+            "unc2s": 0.32
+          },
+          "B": {
+            "value": 9.2,
+            "unc2s": 5.4
+          },
+          "Ba": {
+            "value": 6.0,
+            "unc2s": 0.8
+          },
+          "Be": {
+            "value": 4.8,
+            "unc2s": 1.4
+          },
+          "Bi": {
+            "value": 2.5,
+            "unc2s": 0.8
+          },
+          "Cd": {
+            "value": 1.9,
+            "unc2s": 1.0
+          },
+          "Ce": {
+            "value": 4.8,
+            "unc2s": 0.6
+          },
+          "Co": {
+            "value": 4.4,
+            "unc2s": 0.4
+          },
+          "Cr": {
+            "value": 10.3,
+            "unc2s": 2.0
+          },
+          "Cs": {
+            "value": 3.5,
+            "unc2s": 0.4
+          },
+          "Cu": {
+            "value": 6.2,
+            "unc2s": 1.6
+          },
+          "Dy": {
+            "value": 4.6,
+            "unc2s": 0.6
+          },
+          "Er": {
+            "value": 4.5,
+            "unc2s": 0.8
+          },
+          "Eu": {
+            "value": 4.4,
+            "unc2s": 0.6
+          },
+          "Ga": {
+            "value": 18.1,
+            "unc2s": 2.6
+          },
+          "Gd": {
+            "value": 4.6,
+            "unc2s": 0.8
+          },
+          "Ge": {
+            "value": 4.3,
+            "unc2s": 2.4
+          },
+          "Hf": {
+            "value": 4.6,
+            "unc2s": 0.6
+          },
+          "Ho": {
+            "value": 4.6,
+            "unc2s": 0.6
+          },
+          "In": {
+            "value": 3.5,
+            "unc2s": 0.6
+          },
+          "La": {
+            "value": 4.4,
+            "unc2s": 0.6
+          },
+          "Li": {
+            "value": 9.8,
+            "unc2s": 1.6
+          },
+          "Lu": {
+            "value": 4.9,
+            "unc2s": 0.8
+          },
+          "Mn": {
+            "value": 336.5,
+            "unc2s": 39.2
+          },
+          "Mo": {
+            "value": 4.6,
+            "unc2s": 0.8
+          },
+          "Nb": {
+            "value": 5.8,
+            "unc2s": 1.0
+          },
+          "Nd": {
+            "value": 4.8,
+            "unc2s": 0.8
+          },
+          "Ni": {
+            "value": 11.4,
+            "unc2s": 1.4
+          },
+          "Pb": {
+            "value": 5.0,
+            "unc2s": 0.8
+          },
+          "Pd": {
+            "value": 2.9,
+            "unc2s": 4.0
+          },
+          "Pr": {
+            "value": 4.4,
+            "unc2s": 0.4
+          },
+          "Pt": {
+            "value": 0.8,
+            "unc2s": 1.0
+          },
+          "Rb": {
+            "value": 4.9,
+            "unc2s": 1.234
+          },
+          "Sb": {
+            "value": 4.2,
+            "unc2s": 1.0
+          },
+          "Sc": {
+            "value": 5.3,
+            "unc2s": 5.0
+          },
+          "Se": {
+            "value": 0.7,
+            "unc2s": 0.6
+          },
+          "Sm": {
+            "value": 4.6,
+            "unc2s": 0.6
+          },
+          "Sn": {
+            "value": 4.4,
+            "unc2s": 2.6
+          },
+          "Sr": {
+            "value": 27.5,
+            "unc2s": 16.6
+          },
+          "Ta": {
+            "value": 4.5,
+            "unc2s": 1.0
+          },
+          "Tb": {
+            "value": 4.4,
+            "unc2s": 0.8
+          },
+          "Th": {
+            "value": 4.6,
+            "unc2s": 0.8
+          },
+          "Tl": {
+            "value": 0.1,
+            "unc2s": 0.0453
+          },
+          "Tm": {
+            "value": 4.4,
+            "unc2s": 0.6
+          },
+          "U": {
+            "value": 4.8,
+            "unc2s": 0.6
+          },
+          "V": {
+            "value": 5.4,
+            "unc2s": 0.6
+          },
+          "W": {
+            "value": 4.5,
+            "unc2s": 0.6
+          },
+          "Y": {
+            "value": 5.3,
+            "unc2s": 1.2
+          },
+          "Yb": {
+            "value": 4.8,
+            "unc2s": 0.8
+          },
+          "Zn": {
+            "value": 10.7,
+            "unc2s": 2.2
+          },
+          "Zr": {
+            "value": 11.2,
+            "unc2s": 4.0
+          }
+        }
+      }
+    },
+    "SyMP-1G": {
+      "name": "SyMP-1G syenite glass (USGS), G-probe 15",
+      "age": "",
+      "age_2s": "",
+      "source": "",
+      "aliases": [],
+      "laser": {
+        "name": "SyMP-1G",
+        "aliases": [],
+        "matrix": "Glass",
+        "source": "G-probe 15 Summary Report, S. Wilson, Sept 2015: target = USGS bulk analysis; 2s = 2 x s.d.m. (2 x Ha where s.d.m. is not below the value)",
+        "confirmed": false,
+        "values": {
+          "Si": {
+            "value": 258404.0,
+            "unc2s": 40390.0,
+            "unit": "SiO2"
+          },
+          "Ti": {
+            "value": 4734.86,
+            "unc2s": 1558.0,
+            "unit": "TiO2"
+          },
+          "Al": {
+            "value": 68909.8,
+            "unc2s": 11010.0,
+            "unit": "Al2O3"
+          },
+          "Fe": {
+            "value": 53556.6,
+            "unc2s": 9794.0,
+            "unit": "FeO"
+          },
+          "Mg": {
+            "value": 19960.7,
+            "unc2s": 3377.0,
+            "unit": "MgO"
+          },
+          "Ca": {
+            "value": 22870.3,
+            "unc2s": 3859.0,
+            "unit": "CaO"
+          },
+          "Na": {
+            "value": 12760.1,
+            "unc2s": 2226.0,
+            "unit": "Na2O"
+          },
+          "K": {
+            "value": 85588.5,
+            "unc2s": 14940.0,
+            "unit": "K2O"
+          },
+          "P": {
+            "value": 3055.0,
+            "unc2s": 611.0,
+            "unit": "P2O5"
+          },
+          "B": {
+            "value": 40.0,
+            "unc2s": 12.2
+          },
+          "Ba": {
+            "value": 5203.0,
+            "unc2s": 1086.0
+          },
+          "Be": {
+            "value": 18.3,
+            "unc2s": 17.0
+          },
+          "Bi": {
+            "value": 0.44,
+            "unc2s": 0.1
+          },
+          "Ce": {
+            "value": 481.5,
+            "unc2s": 112.0
+          },
+          "Co": {
+            "value": 19.62,
+            "unc2s": 4.42
+          },
+          "Cr": {
+            "value": 246.0,
+            "unc2s": 62.6
+          },
+          "Cs": {
+            "value": 11.1,
+            "unc2s": 2.0
+          },
+          "Cu": {
+            "value": 74.8,
+            "unc2s": 37.6
+          },
+          "Dy": {
+            "value": 12.73,
+            "unc2s": 2.22
+          },
+          "Er": {
+            "value": 4.24,
+            "unc2s": 0.8
+          },
+          "Eu": {
+            "value": 9.21,
+            "unc2s": 1.38
+          },
+          "Ga": {
+            "value": 21.4,
+            "unc2s": 6.0
+          },
+          "Gd": {
+            "value": 27.7,
+            "unc2s": 7.4
+          },
+          "Ge": {
+            "value": 1.25,
+            "unc2s": 0.3868
+          },
+          "Hf": {
+            "value": 25.75,
+            "unc2s": 4.9
+          },
+          "Ho": {
+            "value": 2.03,
+            "unc2s": 0.32
+          },
+          "In": {
+            "value": 0.07,
+            "unc2s": 0.04
+          },
+          "La": {
+            "value": 219.3,
+            "unc2s": 41.8
+          },
+          "Li": {
+            "value": 32.33,
+            "unc2s": 2.86
+          },
+          "Lu": {
+            "value": 0.58,
+            "unc2s": 0.06
+          },
+          "Mn": {
+            "value": 846.0,
+            "unc2s": 200.6
+          },
+          "Mo": {
+            "value": 33.3,
+            "unc2s": 10.8
+          },
+          "Nb": {
+            "value": 28.2,
+            "unc2s": 5.4
+          },
+          "Nd": {
+            "value": 230.8,
+            "unc2s": 39.0
+          },
+          "Ni": {
+            "value": 185.0,
+            "unc2s": 86.2
+          },
+          "Pb": {
+            "value": 193.0,
+            "unc2s": 51.4
+          },
+          "Pr": {
+            "value": 60.2,
+            "unc2s": 10.4
+          },
+          "Rb": {
+            "value": 660.5,
+            "unc2s": 180.6
+          },
+          "Sb": {
+            "value": 0.24,
+            "unc2s": 0.08
+          },
+          "Sc": {
+            "value": 14.8,
+            "unc2s": 8.4
+          },
+          "Sm": {
+            "value": 41.7,
+            "unc2s": 8.2
+          },
+          "Sn": {
+            "value": 5.75,
+            "unc2s": 2.24
+          },
+          "Sr": {
+            "value": 811.2,
+            "unc2s": 843.6
+          },
+          "Ta": {
+            "value": 1.43,
+            "unc2s": 0.3
+          },
+          "Tb": {
+            "value": 3.18,
+            "unc2s": 0.5
+          },
+          "Th": {
+            "value": 137.2,
+            "unc2s": 18.8
+          },
+          "Tl": {
+            "value": 1.8,
+            "unc2s": 0.5272
+          },
+          "Tm": {
+            "value": 0.67,
+            "unc2s": 0.14
+          },
+          "U": {
+            "value": 15.3,
+            "unc2s": 2.4
+          },
+          "V": {
+            "value": 153.0,
+            "unc2s": 26.8
+          },
+          "W": {
+            "value": 4.12,
+            "unc2s": 0.56
+          },
+          "Y": {
+            "value": 50.0,
+            "unc2s": 8.8
+          },
+          "Yb": {
+            "value": 3.25,
+            "unc2s": 0.52
+          },
+          "Zn": {
+            "value": 106.7,
+            "unc2s": 77.8
+          },
+          "Zr": {
+            "value": 985.5,
+            "unc2s": 174.2
+          }
+        }
+      }
+    },
     "NIST614": {
       "name": "NIST SRM 614 glass",
       "age": "",

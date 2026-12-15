@@ -308,6 +308,32 @@ pub fn fmt_pm_kind(v: f64, u: f64, kind: ValueKind) -> String {
     format!("{v:.d$} ± {u:.d$}")
 }
 
+/// A value and its uncertainty as two texts, with the decimals of [`fmt_pm_kind`].
+pub fn fmt_pm_parts(v: f64, u: f64, kind: ValueKind) -> (String, String) {
+    if !v.is_finite() {
+        return ("–".to_string(), "–".to_string());
+    }
+    let d = FIXED_DECIMALS[kind as usize].load(std::sync::atomic::Ordering::Relaxed);
+    if !u.is_finite() || u <= 0.0 {
+        let value = if d == usize::MAX { fmt_sig(v, 5) } else { format!("{v:.d$}") };
+        return (value, "–".to_string());
+    }
+    let d = if d == usize::MAX { ((1.0 - u.log10().floor()) as i32).clamp(0, 7) as usize } else { d };
+    (format!("{v:.d$}"), format!("{u:.d$}"))
+}
+
+/// [`fmt_pm`] as two texts: the value and its uncertainty.
+pub fn fmt_pm_split(v: f64, u: f64) -> (String, String) {
+    if !v.is_finite() {
+        return ("–".to_string(), "–".to_string());
+    }
+    if !u.is_finite() || u <= 0.0 {
+        return (fmt_sig(v, 5), "–".to_string());
+    }
+    let decimals = ((1.0 - u.log10().floor()) as i32).clamp(0, 7) as usize;
+    (format!("{v:.decimals$}"), format!("{u:.decimals$}"))
+}
+
 pub fn fmt_pm(v: f64, u: f64) -> String {
     if !v.is_finite() {
         return "–".to_string();

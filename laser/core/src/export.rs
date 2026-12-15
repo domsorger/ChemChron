@@ -105,7 +105,7 @@ pub fn results_table(session: &Session, red: &Reduction) -> Table {
         });
     for &c in &te_channels {
         let name = &session.inputs.channels[c].name;
-        for suffix in ["µg/g", "Int2SE", "Prop2s", "RMInc2s", "LOD", "n", "outliers"] {
+        for suffix in ["µg/g", "Int2SE", "Int2SE %", "Prop2s", "Prop2s %", "RMInc2s", "RMInc2s %", "LOD", "n", "outliers"] {
             headers.push(format!("{name} {suffix}"));
         }
     }
@@ -182,15 +182,22 @@ pub fn results_table(session: &Session, red: &Reduction) -> Table {
                     Cell::Empty,
                     Cell::Empty,
                     Cell::Empty,
+                    Cell::Empty,
+                    Cell::Empty,
+                    Cell::Empty,
                     num(v.lod(lod_method)),
                     Cell::Num(v.n as f64),
                     Cell::Num(v.n_outliers as f64),
                 ]),
-                Some(v) => row.extend([
-                    num(v.ppm), num(v.int2se), num(v.prop2s), num(v.rminc2s), num(v.lod(lod_method)),
-                    Cell::Num(v.n as f64), Cell::Num(v.n_outliers as f64),
-                ]),
-                None => row.extend(std::iter::repeat_n(Cell::Empty, 7)),
+                Some(v) => {
+                    // the same uncertainty in % of the content
+                    let rel = |u: f64| if v.ppm.is_finite() && v.ppm != 0.0 { num(100.0 * u / v.ppm.abs()) } else { Cell::Empty };
+                    row.extend([
+                        num(v.ppm), num(v.int2se), rel(v.int2se), num(v.prop2s), rel(v.prop2s), num(v.rminc2s), rel(v.rminc2s),
+                        num(v.lod(lod_method)), Cell::Num(v.n as f64), Cell::Num(v.n_outliers as f64),
+                    ]);
+                }
+                None => row.extend(std::iter::repeat_n(Cell::Empty, 10)),
             }
         }
         rows.push(row);
@@ -403,7 +410,7 @@ pub fn metadata_rows(session: &Session, red: &Reduction) -> Vec<(String, String)
     }
     push(
         "Uncertainty types",
-        "Int2SE (analytical): 2 standard errors over the sweeps of the selection. Prop2s (analytical + excess): Int2SE plus the session's excess uncertainty in quadrature (from the primary and the secondary reference materials together, MSWD 1). RMInc2s: Prop2s plus the accepted-value uncertainty of the primary in quadrature. Long-term and decay-constant terms are added in ChemChron's Combined results and weighted means.".to_string(),
+        "Int2SE (analytical): 2 standard errors over the sweeps of the selection. Prop2s (analytical + excess): Int2SE plus the session's excess uncertainty in quadrature (from the primary and the secondary reference materials together, MSWD 1). RMInc2s: Prop2s plus the accepted-value uncertainty of the primary in quadrature. Long-term and decay-constant terms are added in ChemChron's Combined results and weighted means. Trace elements: the columns ending in % give the same uncertainty relative to the content (100 x 2s / content).".to_string(),
     );
     if let Some(te) = &red.te {
         let name = te.is_channel.map_or_else(

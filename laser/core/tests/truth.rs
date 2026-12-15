@@ -137,6 +137,28 @@ fn input_channels_are_not_changed_by_reduction() {
 }
 
 #[test]
+fn trace_export_gives_each_uncertainty_also_in_percent() {
+    let s = demo_session(1);
+    let red = reduce(&s);
+    let table = export::results_table(&s, &red);
+    let col = |h: &str| table.headers.iter().position(|x| x == h).unwrap_or_else(|| panic!("no column {h}"));
+    let ch = table.headers.iter().find(|h| h.ends_with(" Prop2s %")).expect("relative columns").trim_end_matches(" Prop2s %").to_string();
+    let (c, u, r) = (col(&format!("{ch} µg/g")), col(&format!("{ch} Prop2s")), col(&format!("{ch} Prop2s %")));
+    assert_eq!(table.headers[c + 1], format!("{ch} Int2SE"));
+    assert_eq!(table.headers[c + 2], format!("{ch} Int2SE %"));
+    assert_eq!(table.headers[c + 7], format!("{ch} LOD"));
+    let mut checked = 0;
+    for row in &table.rows {
+        if let (export::Cell::Num(v), export::Cell::Num(a), export::Cell::Num(p)) = (&row[c], &row[u], &row[r]) {
+            assert!((p - 100.0 * a / v.abs()).abs() < 1e-9 * p.abs().max(1.0));
+            checked += 1;
+        }
+        assert_eq!(row.len(), table.headers.len());
+    }
+    assert!(checked > 5, "{checked}");
+}
+
+#[test]
 fn every_export_runs_and_says_how_values_were_made() {
     let s = demo_session(1);
     let red = reduce(&s);

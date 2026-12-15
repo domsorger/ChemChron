@@ -275,3 +275,38 @@ fn a_group_switches_to_a_value_for_each_spot_and_back() {
     assert_eq!(n, n_spots);
     assert!(s.selections.iter().filter(|x| x.group == a).all(|x| x.is_ppm.is_none()));
 }
+
+#[test]
+fn reference_groups_are_recognised_again() {
+    let mut s = te_demo();
+    // groups as an older version made them from labels like 001_610, 002_610
+    let g610 = gid(&s, "NIST610");
+    let ids: Vec<usize> = s.selections.iter().enumerate().filter(|(_, x)| x.group == g610).map(|(i, _)| i).collect();
+    s.settings.te.channel_group.insert("La139".into(), g610);
+    for (k, i) in ids.iter().enumerate().skip(1) {
+        let name = format!("{:03}_610", k + 1);
+        let id = s.ensure_group(&name, GroupKind::Sample);
+        let g = s.groups.iter_mut().find(|g| g.id == id).unwrap();
+        g.kind = GroupKind::Sample;
+        g.rm = None;
+        s.selections[*i].group = id;
+    }
+    s.groups.iter_mut().find(|g| g.id == g610).unwrap().name = "001_610".into();
+    let bcr = s.ensure_group("BCR2", GroupKind::Sample);
+    let n_groups = s.groups.len();
+    let r = chemchron_laser_core::project::recognise_references(&mut s);
+    assert!(r.linked.iter().any(|(g, m)| g == "002_610" && m == "NIST610"), "{:?}", r.linked);
+    assert!(r.linked.iter().any(|(g, m)| g == "BCR2" && m == "BCR-2G"), "{:?}", r.linked);
+    assert_eq!(r.joined.len(), ids.len() - 1, "{:?}", r.joined);
+    assert_eq!(s.groups.len(), n_groups - (ids.len() - 1));
+    let g = s.groups.iter().find(|g| g.rm.as_deref() == Some("NIST610")).unwrap();
+    assert_eq!(g.name, "610");
+    assert_eq!(g.id, g610, "the calibration group stays");
+    assert_eq!(s.settings.te.primary_group, Some(g610));
+    assert!(ids.iter().all(|i| s.selections[*i].group == g610));
+    assert_eq!(s.group(bcr).unwrap().kind, GroupKind::ReferenceMaterial);
+    // a second run changes nothing
+    let r = chemchron_laser_core::project::recognise_references(&mut s);
+    assert!(r.linked.is_empty() && r.joined.is_empty());
+    assert!(reduce(&s).te.is_some());
+}

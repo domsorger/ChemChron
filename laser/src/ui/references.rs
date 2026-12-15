@@ -141,19 +141,48 @@ impl TraceApp {
                 ui.label(RichText::new("Accepted values").strong());
                 ui.add_space(4.0);
                 let keys: Vec<String> = m.values.keys().cloned().collect();
-                egui::Grid::new("rm_values").num_columns(4).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
+                egui::Grid::new("rm_values").num_columns(5).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
                     ui.label(RichText::new("Quantity").color(t.dim));
                     ui.label(RichText::new("Value").color(t.dim));
                     ui.label(RichText::new("2s").color(t.dim));
+                    ui.label(RichText::new("Unit").color(t.dim));
                     ui.label("");
                     ui.end_row();
                     for key in keys {
                         let v = m.values.get_mut(&key).expect("key exists");
-                        let unit = if key.contains('/') { "" } else { " µg/g" };
-                        ui.label(format!("{key}{unit}"));
-                        let speed = (v.value.abs() * 1e-3).max(1e-6);
-                        changed |= ui.add(egui::DragValue::new(&mut v.value).speed(speed).custom_formatter(|x, _| fmt_sig(x, 6))).changed();
-                        changed |= ui.add(egui::DragValue::new(&mut v.unc2s).speed(speed * 0.1).range(0.0..=f64::MAX).custom_formatter(|x, _| fmt_sig(x, 3))).changed();
+                        ui.label(key.as_str());
+                        // kept in µg/g, shown and typed in the chosen unit
+                        let f = chemchron_laser_core::refmat::unit_factor(&key, v.unit.as_deref());
+                        let (mut value, mut unc) = (v.value / f, v.unc2s / f);
+                        let speed = (value.abs() * 1e-3).max(1e-6);
+                        if ui.add(egui::DragValue::new(&mut value).speed(speed).custom_formatter(|x, _| fmt_sig(x, 6))).changed() {
+                            v.value = value * f;
+                            changed = true;
+                        }
+                        if ui.add(egui::DragValue::new(&mut unc).speed(speed * 0.1).range(0.0..=f64::MAX).custom_formatter(|x, _| fmt_sig(x, 3))).changed() {
+                            v.unc2s = unc * f;
+                            changed = true;
+                        }
+                        let units = chemchron_laser_core::refmat::units_for(&key);
+                        if units.is_empty() {
+                            ui.label(RichText::new(if key.contains('/') { "ratio" } else { "µg/g" }).color(t.dim));
+                        } else {
+                            let mut chosen = v.unit.clone();
+                            egui::ComboBox::from_id_salt(("rm_unit", key.as_str()))
+                                .selected_text(chemchron_laser_core::refmat::unit_label(&key, v.unit.as_deref()))
+                                .width(96.0)
+                                .show_ui(ui, |ui| {
+                                    for (u, label) in &units {
+                                        ui.selectable_value(&mut chosen, u.clone(), label);
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Unit the value is shown and typed in; switching converts it, the content stays the same");
+                            if chosen != v.unit {
+                                v.unit = chosen;
+                                changed = true;
+                            }
+                        }
                         if ui.small_button("Remove").clicked() {
                             remove_value = Some(key.clone());
                         }
@@ -162,12 +191,17 @@ impl TraceApp {
                 });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.references.new_quantity).hint_text("U or 206Pb/238U").desired_width(120.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.references.new_quantity).hint_text("U, SiO2 or 206Pb/238U").desired_width(120.0)).on_hover_text("Elements in µg/g; an oxide (SiO2) in wt%, kept as its element");
                     ui.add(egui::DragValue::new(&mut self.references.new_value).speed(0.01).max_decimals(6).prefix("value "));
                     ui.add(egui::DragValue::new(&mut self.references.new_unc).speed(0.001).max_decimals(6).prefix("2s "));
                     let q = self.references.new_quantity.trim().to_string();
                     if ui.add_enabled(!q.is_empty(), egui::Button::new("Add value")).clicked() {
-                        m.values.insert(q, RmValue { value: self.references.new_value, unc2s: self.references.new_unc });
+                        let (key, unit) = match chemchron_laser_core::refmat::element_of_oxide(&q) {
+                            Some((element, oxide)) => (element.to_string(), Some(oxide.to_string())),
+                            None => (q, None),
+                        };
+                        let f = chemchron_laser_core::refmat::unit_factor(&key, unit.as_deref());
+                        m.values.insert(key, RmValue { value: self.references.new_value * f, unc2s: self.references.new_unc * f, unit });
                         self.references.new_quantity.clear();
                         changed = true;
                     }

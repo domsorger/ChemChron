@@ -765,6 +765,7 @@ pub fn run(session: &Session, out: &mut Reduction) {
                     value: a.value * b.value * d.u85,
                     unc2s: a.value * b.value * d.u85
                         * ((a.unc2s / a.value).powi(2) + (b.unc2s / b.value).powi(2)).sqrt(),
+                    unit: None,
                 }),
                 _ => None,
             },

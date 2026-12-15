@@ -2,7 +2,7 @@
 //! Quality: reference materials against their accepted values, and every flagged analysis.
 
 use crate::app::TraceApp;
-use crate::theme::{self, fmt_pm, fmt_sig, form_row, section, stat, tag};
+use crate::theme::{self, fmt_sig, form_row, section, stat, tag};
 use egui::{RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use chemchron_laser_core::drs::qa::QaStatus;
@@ -115,14 +115,16 @@ impl TraceApp {
                 .striped(true)
                 .column(Column::initial(92.0).clip(true).resizable(true))
                 .column(Column::initial(132.0).clip(true).resizable(true))
-                .column(Column::initial(136.0).clip(true).resizable(true))
-                .column(Column::initial(120.0).clip(true).resizable(true))
+                .column(Column::initial(92.0).clip(true).resizable(true))
+                .column(Column::initial(70.0).clip(true).resizable(true))
+                .column(Column::initial(92.0).clip(true).resizable(true))
+                .column(Column::initial(70.0).clip(true).resizable(true))
                 .column(Column::initial(64.0))
                 .column(Column::initial(54.0))
                 .column(Column::initial(30.0))
                 .column(Column::remainder().at_least(70.0))
                 .header(22.0, |mut h| {
-                    for title in ["Group", "Quantity", "Measured, 2s", "Accepted, 2s", "Diff. %", "MSWD", "n", "Result"] {
+                    for title in ["Group", "Quantity", "Measured", "± 2s", "Accepted", "± 2s", "Diff. %", "MSWD", "n", "Result"] {
                         h.col(|ui| { ui.label(RichText::new(title).strong().size(12.5)); });
                     }
                 })
@@ -134,11 +136,12 @@ impl TraceApp {
                         };
                         row.col(|ui| cell(ui, r.group.clone()));
                         row.col(|ui| cell(ui, r.quantity.clone()));
-                        row.col(|ui| cell(ui, fmt_pm(r.measured, r.measured_2s)));
-                        row.col(|ui| {
-                            let text = if r.accepted_2s > 0.0 { fmt_pm(r.accepted, r.accepted_2s) } else { fmt_sig(r.accepted, 5) };
-                            cell(ui, text);
-                        });
+                        let (measured, measured_2s) = theme::fmt_pm_split(r.measured, r.measured_2s);
+                        let (accepted, accepted_2s) = theme::fmt_pm_split(r.accepted, r.accepted_2s);
+                        row.col(|ui| cell(ui, measured));
+                        row.col(|ui| cell(ui, measured_2s));
+                        row.col(|ui| cell(ui, accepted));
+                        row.col(|ui| cell(ui, accepted_2s));
                         row.col(|ui| cell(ui, format!("{:+.2}", r.diff_pct)));
                         row.col(|ui| cell(ui, format!("{:.2}", r.mswd)));
                         row.col(|ui| cell(ui, r.n.to_string()));
@@ -218,10 +221,13 @@ impl TraceApp {
             egui::Grid::new("qa_matrix").striped(true).spacing([10.0, 3.0]).min_col_width(60.0).show(ui, |ui| {
                 ui.label(RichText::new("Channel").strong().size(12.5));
                 for g in &groups {
-                    ui.label(RichText::new(name(*g)).strong().size(12.5));
+                    ui.label(RichText::new(name(*g)).strong().size(12.5)).on_hover_text("Measured / accepted − 1 (%), mean of its spots");
+                    ui.label(RichText::new("± 2se %").strong().size(12.5)).on_hover_text(format!("Uncertainty of the {} value to the left (2se, %)", name(*g)));
                 }
                 ui.label(RichText::new("Calibrate with").strong().size(12.5));
-                ui.label(RichText::new("Others off by").strong().size(12.5)).on_hover_text("Median difference of the other materials from their accepted values with the material used (and, framed, with the suggested one)");
+                ui.label(RichText::new("Others off by").strong().size(12.5)).on_hover_text("Median difference of the other materials from their accepted values with the material used");
+                ui.label(RichText::new("Suggested").strong().size(12.5)).on_hover_text("The material that brings the others closest to their accepted values (with three materials or more)");
+                ui.label(RichText::new("Others off by then").strong().size(12.5)).on_hover_text("Median difference of the other materials with the suggested material");
                 ui.end_row();
                 for r in &rows {
                     let ch = channel_name(r.channel);
@@ -230,6 +236,7 @@ impl TraceApp {
                     for g in &groups {
                         let Some(c) = r.cells.iter().find(|c| c.group == *g) else {
                             ui.label(RichText::new("–").color(t.dim));
+                            ui.label("");
                             continue;
                         };
                         let d = 100.0 * (c.ratio - 1.0);
@@ -249,6 +256,7 @@ impl TraceApp {
                         if response.on_hover_text(hover).clicked() && *g != r.cal_group {
                             set = Some((ch.clone(), *g));
                         }
+                        ui.label(RichText::new(if c.ratio2se.is_finite() { format!("{:.1}", 100.0 * c.ratio2se) } else { "–".into() }).color(t.dim).size(12.5));
                     }
                     egui::ComboBox::from_id_salt(("cal_with", r.channel)).selected_text(name(r.cal_group)).width(110.0).show_ui(ui, |ui| {
                         for c in &r.cells {
@@ -258,12 +266,14 @@ impl TraceApp {
                         }
                     });
                     let spread = |s: f64| if s.is_finite() { format!("{:.1} %", 100.0 * s) } else { "–".into() };
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(spread(r.spread_now)).color(if r.suggested.is_some() { t.text } else { t.dim }).size(12.5));
-                        if let Some(h) = r.suggested {
-                            tag(ui, &format!("{}: {}", name(h), spread(r.spread_suggested)), t.warn);
+                    ui.label(RichText::new(spread(r.spread_now)).color(if r.suggested.is_some() { t.text } else { t.dim }).size(12.5));
+                    match r.suggested {
+                        Some(h) => tag(ui, &name(h), t.warn),
+                        None => {
+                            ui.label("");
                         }
-                    });
+                    }
+                    ui.label(RichText::new(if r.suggested.is_some() { spread(r.spread_suggested) } else { String::new() }).color(t.warn).size(12.5));
                     ui.end_row();
                 }
             });
@@ -324,9 +334,10 @@ impl TraceApp {
             .column(Column::initial(96.0))
             .column(Column::initial(70.0))
             .column(Column::initial(120.0))
-            .column(Column::remainder().at_least(100.0))
+            .column(Column::initial(110.0).clip(true).resizable(true))
+            .column(Column::remainder().at_least(70.0))
             .header(22.0, |mut h| {
-                for title in ["Spot", "Group", "Pattern off", "Yield", "Group typical", "Elements", "Result", "Looks like"] {
+                for title in ["Spot", "Group", "Pattern off", "Yield", "Group typical", "Elements", "Result", "Looks like", "Its pattern off"] {
                     h.col(|ui| {
                         ui.label(RichText::new(title).strong().size(12.5));
                     });
@@ -359,8 +370,13 @@ impl TraceApp {
                     });
                     row.col(|ui| if r.unlike { tag(ui, "Unlike its group", t.alarm) } else { tag(ui, "Fits", t.ok) });
                     row.col(|ui| {
-                        if let Some((h, off)) = r.looks_like {
-                            ui.label(RichText::new(format!("{} (off {:.0} %)", name(h), 100.0 * off)).color(t.warn).size(12.5));
+                        if let Some((h, _)) = r.looks_like {
+                            ui.label(RichText::new(name(h)).color(t.warn).size(12.5));
+                        }
+                    });
+                    row.col(|ui| {
+                        if let Some((_, off)) = r.looks_like {
+                            ui.label(RichText::new(format!("{:.0} %", 100.0 * off)).color(t.warn).size(12.5));
                         }
                     });
                 });

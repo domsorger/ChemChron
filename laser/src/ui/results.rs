@@ -399,13 +399,31 @@ impl TraceApp {
                 .auto_shrink(false)
                 .column(Column::exact(118.0).clip(true));
             for _ in &names {
-                builder = builder.column(Column::exact(118.0).clip(true));
+                builder = builder
+                    .column(Column::exact(104.0).clip(true))
+                    .column(Column::exact(72.0).clip(true))
+                    .column(Column::exact(58.0).clip(true))
+                    .column(Column::exact(64.0).clip(true));
             }
+            let unc_name = match m {
+                Uncertainty::Analytical => "Analytical (2SE over the sweeps)",
+                Uncertainty::WithExcess => "Analytical + excess (2s)",
+                Uncertainty::Total => "Total (2s)",
+            };
             builder
                 .header(22.0, |mut h| {
                     h.col(|ui| { ui.label(RichText::new("Analysis").strong().size(12.5)); });
                     for (c, n) in names.iter().enumerate() {
                         h.col(|ui| self.header_cell(ui, &format!("{n} (µg/g)"), c));
+                        h.col(|ui| {
+                            ui.label(RichText::new("± 2σ").strong().size(12.5)).on_hover_text(format!("{n}: uncertainty in µg/g, {unc_name}"));
+                        });
+                        h.col(|ui| {
+                            ui.label(RichText::new("2σ %").strong().size(12.5)).on_hover_text(format!("{n}: the same uncertainty in % of the content"));
+                        });
+                        h.col(|ui| {
+                            ui.label(RichText::new("d.l.").strong().size(12.5)).on_hover_text(format!("{n}: detection limit of the spot (µg/g), method as set under Corrections"));
+                        });
                     }
                 })
                 .body(|body| {
@@ -417,17 +435,31 @@ impl TraceApp {
                             ui.add(egui::Label::new(RichText::new(&s.label).size(12.5)).selectable(false).truncate());
                         });
                         for c in &channels {
-                            row.col(|ui| match results[index].te.get(*c).and_then(|v| v.as_ref()) {
-                                Some(v) if v.below_lod => {
-                                    ui.add(egui::Label::new(RichText::new(format!("b.d.l. (< {})", fmt_sig(v.lod(lod), 2))).size(12.5).color(warn)).selectable(false).truncate());
-                                }
+                            // content, uncertainty (µg/g), the same in % and the detection limit: four columns
+                            let dl = |v: &TeValue| {
+                                let l = v.lod(lod);
+                                if l.is_finite() { fmt_sig(l, 2) } else { "–".to_string() }
+                            };
+                            let (texts, color) = match results[index].te.get(*c).and_then(|v| v.as_ref()) {
+                                Some(v) if v.below_lod => (["b.d.l.".to_string(), String::new(), String::new(), dl(v)], warn),
                                 Some(v) => {
-                                    ui.add(egui::Label::new(RichText::new(crate::theme::fmt_pm_kind(v.ppm, m.of_te(v), crate::theme::ValueKind::Content)).size(12.5)).selectable(false).truncate());
+                                    let u = m.of_te(v);
+                                    let (value, abs) = crate::theme::fmt_pm_parts(v.ppm, u, crate::theme::ValueKind::Content);
+                                    let rel = if u.is_finite() && u > 0.0 && v.ppm.is_finite() && v.ppm != 0.0 {
+                                        format!("{:.1}", 100.0 * u / v.ppm.abs())
+                                    } else {
+                                        "–".to_string()
+                                    };
+                                    ([value, abs, rel, dl(v)], t.text)
                                 }
-                                None => {
-                                    ui.add(egui::Label::new(RichText::new("–").color(dim)).selectable(false));
-                                }
-                            });
+                                None => (["–".to_string(), String::new(), String::new(), String::new()], dim),
+                            };
+                            for (k, text) in texts.into_iter().enumerate() {
+                                row.col(|ui| {
+                                    let color = if k >= 2 && color == t.text { dim } else { color };
+                                    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(color)).selectable(false).truncate());
+                                });
+                            }
                         }
                         if row.response().clicked() {
                             clicked = Some(s.id);

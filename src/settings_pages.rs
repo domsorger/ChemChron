@@ -240,7 +240,7 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
             section(ui, &t, "Table display", |ui| {
                 other |= ui.checkbox(&mut s.show_actual_below_dl, "Show measured values below detection limit (otherwise 'b.d.l.')").changed();
                 other |= ui.checkbox(&mut s.show_uncertainty_columns, "Show oxide 2σ and detection-limit columns (EPMA)").changed();
-                other |= ui.checkbox(&mut s.show_te_uncertainty_columns, "Show 2σ and detection-limit columns of laser contents (µg/g)").changed();
+                other |= ui.checkbox(&mut s.show_te_uncertainty_columns, "Show 2σ (µg/g and %) and detection-limit columns of laser contents").changed();
             });
         }
         if general {

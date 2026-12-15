@@ -65,7 +65,7 @@ pub fn sheets(app: &ChemApp) -> Vec<Sheet> {
             let cols: Vec<String> = columns::keep_for_minerals(columns::mineral_columns(&app.data.active, &app.data.trace, is_ref), rows.iter())
                 .into_iter()
                 .filter(|c| app.settings.show_uncertainty_columns || (!c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")))
-                .filter(|c| app.settings.show_te_uncertainty_columns || (!c.ends_with("_2s_ppm") && !c.ends_with("_LOD_ppm")))
+                .filter(|c| app.settings.show_te_uncertainty_columns || (!c.ends_with("_2s_ppm") && !c.ends_with("_2s_rel") && !c.ends_with("_LOD_ppm")))
                 .filter(|c| wanted(app, "trace") || chemchron_core::trace::trace_field(c).is_none())
                 .collect();
             let rows: Vec<Row> = rows.iter().filter(|r| !truthy(r, "No_EPMA")).cloned().collect();

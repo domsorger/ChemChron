@@ -15,6 +15,8 @@ pub struct Waiting {
     pub session: Session,
     pub unsaved: bool,
     pub path: Option<PathBuf>,
+    /// Channels, zoom and selected analysis as they were left (not saved with the project).
+    pub view: Option<chemchron_laser::app::ViewMemory>,
 }
 
 impl Waiting {
@@ -32,13 +34,16 @@ fn take_open(app: &mut ChemApp) -> Option<Waiting> {
     if app.laser.is_empty() {
         return None;
     }
-    Some(Waiting { session: app.laser.session.clone(), unsaved: app.laser.unsaved, path: app.laser.session_path.clone() })
+    Some(Waiting { session: app.laser.session.clone(), unsaved: app.laser.unsaved, path: app.laser.session_path.clone(), view: Some(app.laser.view_memory()) })
 }
 
 fn put_open(app: &mut ChemApp, w: Waiting) {
     app.laser.session = w.session;
     app.laser.recalculate();
     app.laser.after_session_replaced();
+    if let Some(v) = w.view {
+        app.laser.restore_view(v);
+    }
     app.laser.unsaved = w.unsaved;
     app.laser.session_path = w.path;
     app.laser.sent_revision = None;

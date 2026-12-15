@@ -50,7 +50,8 @@ pub fn laser_list(nested: &Map<String, Value>) -> Vec<ReferenceMaterial> {
                     m.iter()
                         .filter_map(|(k, v)| {
                             let value = v.get("value")?.as_f64()?;
-                            Some((k.clone(), RmValue { value, unc2s: v.get("unc2s").and_then(|u| u.as_f64()).unwrap_or(0.0) }))
+                            let unit = v.get("unit").and_then(|u| u.as_str()).map(str::to_string);
+                            Some((k.clone(), RmValue { value, unc2s: v.get("unc2s").and_then(|u| u.as_f64()).unwrap_or(0.0), unit }))
                         })
                         .collect()
                 })
@@ -70,7 +71,17 @@ pub fn laser_list(nested: &Map<String, Value>) -> Vec<ReferenceMaterial> {
 
 fn laser_value(m: &ReferenceMaterial, code: &str) -> Value {
     let aliases: Vec<&String> = m.aliases.iter().filter(|a| squash(a) != squash(code)).collect();
-    let values: Map<String, Value> = m.values.iter().map(|(k, v)| (k.clone(), json!({"value": v.value, "unc2s": v.unc2s}))).collect();
+    let values: Map<String, Value> = m
+        .values
+        .iter()
+        .map(|(k, v)| {
+            let mut o = json!({"value": v.value, "unc2s": v.unc2s});
+            if let Some(u) = &v.unit {
+                o["unit"] = json!(u);
+            }
+            (k.clone(), o)
+        })
+        .collect();
     json!({"name": m.name, "aliases": aliases, "matrix": m.matrix, "source": m.source, "confirmed": m.confirmed, "values": values})
 }
 
@@ -220,7 +231,16 @@ pub fn import_reference_files(nested: &mut Map<String, Value>, files: &[std::pat
                 _ => (val, unc),
             };
             if units == "ratio" || units == "ppm" || units == "wt%" || units == "wt %" || units == "ppb" || name.contains('/') {
-                values.insert(name.to_string(), json!({"value": value, "unc2s": unc2s}));
+                // an oxide (SiO2 in wt%) is kept as its element in µg/g, shown as the oxide
+                match chemchron_laser_core::refmat::element_of_oxide(name) {
+                    Some((element, oxide)) => {
+                        let f = chemchron_laser_core::refmat::unit_factor(element, Some(oxide)) / 1e4;
+                        values.insert(element.to_string(), json!({"value": value * f, "unc2s": unc2s * f, "unit": oxide}));
+                    }
+                    None => {
+                        values.insert(name.to_string(), json!({"value": value, "unc2s": unc2s}));
+                    }
+                }
             }
         }
         // find the entry

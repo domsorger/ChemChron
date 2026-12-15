@@ -203,7 +203,7 @@ pub fn glasses() -> Vec<ReferenceMaterial> {
         matrix: "Glass".to_string(),
         source: "Fictitious glass of the simulated inclusion demo; values are the simulation's truth.".to_string(),
         confirmed: true,
-        values: rows.iter().map(|(k, v)| (k.to_string(), RmValue { value: *v, unc2s: 0.0 })).collect(),
+        values: rows.iter().map(|(k, v)| (k.to_string(), RmValue { value: *v, unc2s: 0.0, unit: None })).collect(),
     };
     vec![make(PRIMARY, &G1), make(SECONDARY, &G2)]
 }

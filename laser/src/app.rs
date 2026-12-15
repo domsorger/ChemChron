@@ -275,6 +275,29 @@ impl TraceApp {
         matches!(self.session.source, SessionSource::Synthetic { .. })
     }
 
+}
+
+/// What was being looked at in a session: the Signal page's channels and zoom,
+/// and the selected analysis. Kept while another laser session is open.
+#[derive(Clone, Debug)]
+pub struct ViewMemory {
+    pub signal: crate::ui::signal::SignalMemory,
+    pub selected: Option<u64>,
+}
+
+impl TraceApp {
+    pub fn view_memory(&self) -> ViewMemory {
+        ViewMemory { signal: self.signal.memory(), selected: self.selected }
+    }
+
+    /// Shows a session as it was left (call after [`Self::after_session_replaced`]).
+    pub fn restore_view(&mut self, v: ViewMemory) {
+        self.signal.restore(v.signal, &self.session);
+        self.selected = v.selected.filter(|id| self.session.selections.iter().any(|s| s.id == *id));
+    }
+}
+
+impl TraceApp {
     /// Every page starts over after a new session comes in.
     pub fn after_session_replaced(&mut self) {
         self.selected = None;

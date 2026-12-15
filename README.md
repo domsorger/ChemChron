@@ -26,7 +26,9 @@ Each part also works on its own.
 
 1. **Load the laser data** (LA-ICP-MS > Data): a data folder or files,
    optionally with the laser log. Selections for every spot and baseline are
-   made automatically from the log or the signal.
+   made automatically from the log or the signal, and grouped by spot name:
+   reference materials get their own group, spots whose names differ only in
+   the last number join one group, all other spots go into one group "Samples".
 2. **Check the selections** (Signal & selections): adjust windows, cut out
    inclusions, sort spots into groups (reference materials and samples).
 3. **Choose the corrections** (Corrections): primary reference material,

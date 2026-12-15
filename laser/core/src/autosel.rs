@@ -123,6 +123,87 @@ pub fn group_names_known(labels: &[String], known: &dyn Fn(&str) -> bool) -> Vec
         .collect()
 }
 
+/// Name of the group that takes every spot whose name is not shared.
+pub const GENERAL_GROUP: &str = "Samples";
+
+/// Sample groups for new selections. Reference materials keep their own
+/// group ("001_610" → "610"); a name more than one spot shares stays a group;
+/// spots whose names are the same apart from the last number join ("KM03-72"
+/// and "KM03-73" → "KM03", "Grt1" and "Grt2" → "Grt"); every other spot goes
+/// into one general group instead of a group of its own.
+pub fn sample_groups(labels: &[String], known: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let names = group_names_known(labels, known);
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for n in &names {
+        *count.entry(n.as_str()).or_default() += 1;
+    }
+    let is_material = |i: usize| known(&names[i]) || known(strip_run_prefix_known(&labels[i], known));
+    let single = |i: usize| !is_material(i) && count.get(names[i].as_str()).copied().unwrap_or(0) < 2;
+    let stem_of = |i: usize| -> Option<String> {
+        let s = strip_run_prefix_known(&labels[i], known);
+        let (stem, _) = split_tail_number(s)?;
+        let stem = stem.trim_end_matches(is_separator);
+        (!stem.is_empty()).then(|| stem.to_string())
+    };
+    let mut stems: BTreeMap<String, usize> = BTreeMap::new();
+    for i in (0..labels.len()).filter(|&i| single(i)) {
+        if let Some(s) = stem_of(i) {
+            *stems.entry(s).or_default() += 1;
+        }
+    }
+    (0..labels.len())
+        .map(|i| {
+            if !single(i) {
+                return names[i].clone();
+            }
+            match stem_of(i) {
+                Some(s) if stems.get(&s).copied().unwrap_or(0) >= 2 => s,
+                _ => GENERAL_GROUP.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Median of the quiet sweeps of a stretch (below the firing threshold), the
+/// background a firing stands on.
+fn quiet_level(smooth: &[f64], range: std::ops::Range<usize>, threshold: f64) -> f64 {
+    let mut quiet: Vec<f64> = smooth[range.clone()].iter().copied().filter(|v| v.is_finite() && *v <= threshold).collect();
+    if quiet.is_empty() {
+        return smooth[range].iter().copied().filter(|v| v.is_finite()).fold(f64::INFINITY, f64::min).max(0.0);
+    }
+    quiet.sort_by(f64::total_cmp);
+    quiet[quiet.len() / 2]
+}
+
+/// The level above which a sweep still belongs to a firing: a third of the way
+/// from the background up to the firing's median. Low signals (a sample next
+/// to bright glasses) are measured against their own height, not the session's.
+fn firing_level(smooth: &[f64], run: std::ops::Range<usize>, background: f64) -> f64 {
+    let mut v: Vec<f64> = smooth[run].iter().copied().filter(|v| v.is_finite()).collect();
+    if v.is_empty() {
+        return f64::INFINITY;
+    }
+    v.sort_by(f64::total_cmp);
+    let plateau = v[v.len() / 2];
+    if plateau <= background {
+        return f64::INFINITY;
+    }
+    background + (plateau - background) / 3.0
+}
+
+/// A firing's sweeps widened to where its signal really starts and ends
+/// (never shortened, never beyond `floor..limit`).
+fn widen(smooth: &[f64], run: std::ops::Range<usize>, floor: usize, limit: usize, level: f64) -> std::ops::Range<usize> {
+    let (mut a, mut b) = (run.start, run.end);
+    while a > floor && smooth[a - 1] > level {
+        a -= 1;
+    }
+    while b < limit && smooth[b] > level {
+        b += 1;
+    }
+    a..b
+}
+
 /// Selections from the laser log: one per firing, and baselines in the quiet
 /// stretches between firings where sweeps were recorded.
 pub fn from_log(session: &mut Session, opts: &AutoOptions) -> usize {
@@ -137,8 +218,12 @@ pub fn from_log(session: &mut Session, opts: &AutoOptions) -> usize {
     let offset = session.clock_offset_s;
     let labels: Vec<String> = inputs.laser.iter().map(|s| s.label.clone()).collect();
     let rms = session.rms.clone();
-    let names = group_names_known(&labels, &|n| rms.iter().any(|m| m.matches_label(n)));
+    let names = sample_groups(&labels, &|n| crate::project::material_for_name(&rms, n).is_some());
     let segments = inputs.segments();
+    let smooth = box5(&total_beam(&inputs));
+    let threshold = otsu_threshold(&smooth);
+    let dt = inputs.sweep_seconds().max(1e-6);
+    let ons: Vec<f64> = inputs.laser.iter().map(|s| to_index(s.on, offset)).collect();
     let mut count = 0;
     let mut firings: Vec<(f64, f64)> = Vec::new();
     // A log can repeat one name for many firings. Number those, so every
@@ -157,7 +242,20 @@ pub fn from_log(session: &mut Session, opts: &AutoOptions) -> usize {
             spot.label.clone()
         };
         let on = to_index(spot.on, offset);
-        let off = to_index(spot.off, offset);
+        let mut off = to_index(spot.off, offset);
+        // Where the signal clearly goes on after the logged stop (a log that
+        // stops early), the selection follows it: up to 5 s, never into the next firing.
+        let run = inputs.range(on, off);
+        if let Some(seg) = segments.iter().find(|g| g.contains(&run.start)).filter(|_| run.len() >= 3) {
+            let next_on = ons.iter().copied().filter(|t| *t > on + dt).fold(f64::INFINITY, f64::min);
+            let limit = inputs.range(f64::NEG_INFINITY, (off + 5.0).min(next_on)).end.min(seg.end);
+            let background = quiet_level(&smooth, seg.clone(), threshold);
+            let level = firing_level(&smooth, run.clone(), background);
+            let wide = widen(&smooth, run.clone(), run.start, limit.max(run.end), level);
+            if wide.end > run.end {
+                off = inputs.time[wide.end - 1] + 0.5 * dt;
+            }
+        }
         firings.push((on, off));
         let start = on + opts.crop_start_s;
         let end = off - opts.crop_end_s;
@@ -341,6 +439,36 @@ pub fn from_signal(session: &mut Session, opts: &AutoOptions) -> usize {
             }
         }
     }
+    // The threshold is the session's: widen each run to its own level, so a low
+    // signal next to bright glasses keeps its whole length, and join runs that meet.
+    let mut widened: Vec<(usize, usize, usize)> = Vec::new();
+    for (k, (seg_start, start, end)) in found.iter().enumerate() {
+        let seg = inputs.segments().into_iter().find(|g| g.start == *seg_start).unwrap_or(*seg_start..*end);
+        let floor = match widened.last() {
+            Some((s0, _, e0)) if s0 == seg_start => *e0,
+            _ => seg.start,
+        };
+        let limit = match found.get(k + 1) {
+            Some((s1, a1, _)) if s1 == seg_start => *a1,
+            _ => seg.end,
+        };
+        let background = quiet_level(&smooth, seg.clone(), threshold);
+        // the level comes from the run itself, so widen until it settles
+        let mut wide = *start..*end;
+        for _ in 0..8 {
+            let level = firing_level(&smooth, wide.clone(), background);
+            let next = widen(&smooth, wide.clone(), floor, limit, level);
+            if next == wide {
+                break;
+            }
+            wide = next;
+        }
+        match widened.last_mut() {
+            Some((s0, _, e0)) if s0 == seg_start && wide.start <= *e0 => *e0 = wide.end.max(*e0),
+            _ => widened.push((*seg_start, wide.start, wide.end)),
+        }
+    }
+    let found = widened;
     // Name each run after its source file; a file with several runs gets
     // numbered labels.
     let file_of = |sweep: usize| -> Option<&SourceFile> {
@@ -355,7 +483,7 @@ pub fn from_signal(session: &mut Session, opts: &AutoOptions) -> usize {
         .map(|(k, (_, start, _))| file_of(*start).map_or_else(|| format!("Spot {}", k + 1), |f| f.label.clone()))
         .collect();
     let rms = session.rms.clone();
-    let names = group_names_known(&labels, &|n| rms.iter().any(|m| m.matches_label(n)));
+    let names = sample_groups(&labels, &|n| crate::project::material_for_name(&rms, n).is_some());
     let mut count = 0;
     let mut last_end_time: Option<(usize, f64)> = None;
     for (k, (seg_start, start, end)) in found.iter().enumerate() {
@@ -468,6 +596,104 @@ mod tests {
         assert_eq!(g[6], "44069");
         assert_eq!(g[7], "12_15", "a number that is no material stays");
         assert!(rms.iter().find(|m| m.matches_label(&g[0])).is_some_and(|m| m.name == "NIST610"));
+    }
+
+    #[test]
+    fn single_names_go_to_one_general_group() {
+        let rms = crate::refmat::builtin(&Default::default());
+        let known = |n: &str| crate::project::material_for_name(&rms, n).is_some();
+        let l = labels(&[
+            "001_610", "002_BCR2", "003_KM03-72", "004_KM03-73", "005_Weinsberg", "006_Grt1", "007_Grt2", "008_Zone", "009_X17",
+            "010_GA1_1", "011_GA1_2", "012_GA1_3", "013_Rim", "014_Rim", "015_612_1",
+        ]);
+        let g = sample_groups(&l, &known);
+        assert_eq!(g[0], "610");
+        assert_eq!(g[1], "BCR2", "a material stays even alone");
+        assert_eq!(g[2], "KM03");
+        assert_eq!(g[3], "KM03");
+        assert_eq!(g[4], GENERAL_GROUP);
+        assert_eq!(g[5], "Grt");
+        assert_eq!(g[6], "Grt");
+        assert_eq!(g[7], GENERAL_GROUP);
+        assert_eq!(g[8], GENERAL_GROUP, "a number alone makes no series");
+        assert_eq!(&g[9..12], &["GA1", "GA1", "GA1"]);
+        assert_eq!(g[12], "Rim", "a repeated name is a group");
+        assert_eq!(g[13], "Rim");
+        assert_eq!(g[14], "612");
+    }
+
+    /// 0.25 s sweeps; bright glass spots (1e6) and one faint, fading sample
+    /// spot (from 3e4 down to 3e3 over 40 s) on a background of 100.
+    fn faint_after_bright() -> (Session, (f64, f64)) {
+        let time: Vec<f64> = (0..2400).map(|i| i as f64 * 0.25).collect();
+        let mut values = vec![100.0; time.len()];
+        let fire = |values: &mut Vec<f64>, a: f64, b: f64, f: &dyn Fn(f64) -> f64| {
+            for (i, t) in time.iter().enumerate() {
+                if *t >= a && *t < b {
+                    values[i] = f((t - a) / (b - a));
+                }
+            }
+        };
+        for k in 0..4 {
+            let a = 20.0 + k as f64 * 60.0;
+            fire(&mut values, a, a + 40.0, &|_| 1e6);
+        }
+        let faint = (280.0, 320.0);
+        fire(&mut values, faint.0, faint.1, &|x| 3e4 * 10f64.powf(-x));
+        let inputs = Inputs {
+            epoch_unix: 0.0,
+            time,
+            channels: vec![InputChannel { name: "Si29".into(), isotope: parse_isotope("Si29"), values }],
+            laser: Vec::new(),
+            warnings: Vec::new(),
+        };
+        (Session::new("t", SessionSource::Files { paths: Vec::new(), laser_log: None }, inputs, Vec::new()), faint)
+    }
+
+    #[test]
+    fn the_new_usgs_glasses_are_told_apart() {
+        let rms = crate::refmat::builtin(&Default::default());
+        let of = |n: &str| crate::project::material_for_name(&rms, n).map(|m| m.name.clone());
+        for (label, name) in [("GSD-1G", "GSD-1G"), ("GSD2G", "GSD-2G"), ("GSE-2G", "GSE-2G"), ("GSC2G", "GSC-2G"), ("SyMP-1G", "SyMP-1G"), ("GSD2", "GSD-2G"), ("GSE2", "GSE-2G")] {
+            assert_eq!(of(label).as_deref(), Some(name), "{label}");
+        }
+        let gsd2 = rms.iter().find(|m| m.name == "GSD-2G").unwrap();
+        assert!(gsd2.get("Si").is_some_and(|v| (v.value - 261_022.0).abs() < 50.0), "SiO2 55.84 wt% as Si");
+        let l = labels(&["001_GSD2G_1", "002_GSD2G_2", "003_GSE2G"]);
+        let g = sample_groups(&l, &|n| crate::project::material_for_name(&rms, n).is_some());
+        assert_eq!(g, ["GSD2G", "GSD2G", "GSE2G"]);
+    }
+
+    #[test]
+    fn a_faint_spot_keeps_its_whole_signal() {
+        let (mut s, faint) = faint_after_bright();
+        let opts = AutoOptions { crop_start_s: 0.0, crop_end_s: 0.0, ..Default::default() };
+        from_signal(&mut s, &opts);
+        let spots: Vec<&Selection> = s.selections.iter().filter(|x| s.group_of(x).is_some_and(|g| g.kind != GroupKind::Baseline)).collect();
+        assert_eq!(spots.len(), 5);
+        let last = spots.iter().max_by(|a, b| a.start.total_cmp(&b.start)).unwrap();
+        assert!((last.start - faint.0).abs() < 1.0, "{}", last.start);
+        assert!(last.end > faint.1 - 3.0, "the fading end is kept: {} of {}", last.end, faint.1);
+    }
+
+    #[test]
+    fn a_log_that_stops_early_does_not_cut_the_signal() {
+        let (s0, _) = faint_after_bright();
+        let mut inputs = (*s0.inputs).clone();
+        for k in 0..4 {
+            let on = 20.0 + k as f64 * 60.0;
+            // the log says each firing stopped 4 s before the signal did
+            inputs.laser.push(LaserSpot { label: format!("610_{k}"), on, off: on + 36.0, x: 0.0, y: 0.0, spot_size: 50.0, rep_rate: 10.0, fluence: 3.0 });
+        }
+        let mut s = Session::new("t", SessionSource::Files { paths: Vec::new(), laser_log: None }, inputs, Vec::new());
+        let opts = AutoOptions { crop_start_s: 0.0, crop_end_s: 0.0, ..Default::default() };
+        from_log(&mut s, &opts);
+        let spots: Vec<&Selection> = s.selections.iter().filter(|x| x.source == SelectionSource::LaserLog && s.group_of(x).is_some_and(|g| g.kind != GroupKind::Baseline)).collect();
+        assert_eq!(spots.len(), 4);
+        for (k, sel) in spots.iter().enumerate() {
+            let end = 20.0 + k as f64 * 60.0 + 40.0;
+            assert!((sel.end - end).abs() < 0.6, "spot {k} ends at {} (signal {end})", sel.end);
+        }
     }
 
     #[test]

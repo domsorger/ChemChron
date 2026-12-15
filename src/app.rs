@@ -482,7 +482,7 @@ impl ChemApp {
             if let Some(Value::Array(list)) = v.get("laser_sessions") {
                 for l in list {
                     match crate::link::load_laser_value(l, path.parent()) {
-                        Ok((session, _)) => self.laser_waiting.push(crate::laser_sessions::Waiting { session, unsaved: false, path: None }),
+                        Ok((session, _)) => self.laser_waiting.push(crate::laser_sessions::Waiting { session, unsaved: false, path: None, view: None }),
                         Err(e) => msg.push_str(&format!(" — a laser session could not be reopened: {e}")),
                     }
                 }

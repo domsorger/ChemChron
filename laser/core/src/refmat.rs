@@ -14,11 +14,59 @@ pub const K_R75: &str = "207Pb/235U";
 pub const K_R76: &str = "207Pb/206Pb";
 pub const K_R82: &str = "208Pb/232Th";
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RmValue {
+    /// Element contents always in µg/g, ratios as they are.
     pub value: f64,
     /// Two sigma uncertainty in the same unit; 0 when unknown.
     pub unc2s: f64,
+    /// The unit the value is shown and typed in (element contents only):
+    /// None µg/g, "wt%" element wt%, or an oxide ("SiO2") for oxide wt%.
+    /// Only for display: `value` stays in µg/g.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+}
+
+/// Is this key an element symbol (not a ratio)?
+pub fn is_element_key(key: &str) -> bool {
+    let mut c = key.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase()) && key.len() <= 2 && c.all(|x| x.is_ascii_lowercase())
+}
+
+/// Units a value can be shown in: (stored unit, label). Empty for ratios.
+pub fn units_for(key: &str) -> Vec<(Option<String>, String)> {
+    if !is_element_key(key) {
+        return Vec::new();
+    }
+    let mut out = vec![(None, "µg/g".to_string()), (Some("wt%".to_string()), format!("wt% {key}"))];
+    if let Some((oxide, _)) = crate::oxides::sum_oxide(key) {
+        out.push((Some(oxide.to_string()), format!("wt% {oxide}")));
+    }
+    out
+}
+
+/// µg/g of the element per one shown unit (1 for µg/g, 10 000 for wt%, less
+/// for oxide wt%: SiO2 4674.4).
+pub fn unit_factor(key: &str, unit: Option<&str>) -> f64 {
+    match unit {
+        None | Some("µg/g") | Some("ppm") | Some("") => 1.0,
+        Some("wt%") => 1e4,
+        Some(oxide) => match crate::oxides::sum_oxide(key) {
+            Some((o, g)) if o == oxide => 1e4 / g,
+            _ => 1.0,
+        },
+    }
+}
+
+/// The label of a value's unit ("µg/g", "wt% Si", "wt% SiO2"; "" for ratios).
+pub fn unit_label(key: &str, unit: Option<&str>) -> String {
+    units_for(key).into_iter().find(|u| u.0.as_deref() == unit).map_or(String::new(), |u| u.1)
+}
+
+/// An oxide typed as a quantity ("SiO2"): its element and the oxide, so the
+/// value can be kept as the element in µg/g and shown as oxide wt%.
+pub fn element_of_oxide(name: &str) -> Option<(&'static str, &'static str)> {
+    crate::oxides::SUM_OXIDES.iter().find(|o| o.0.eq_ignore_ascii_case(name.trim())).map(|o| (o.1, o.0))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,16 +119,16 @@ pub fn ages(
     let mut v = BTreeMap::new();
     let r68 = d.r68(t68);
     let s68 = (d.r68(t68 + u68) - r68).abs();
-    v.insert(K_R68.to_string(), RmValue { value: r68, unc2s: s68 });
+    v.insert(K_R68.to_string(), RmValue { value: r68, unc2s: s68, unit: None });
     let r76 = d.r76(t76);
     let s76 = (d.r76(t76 + u76) - r76).abs();
-    v.insert(K_R76.to_string(), RmValue { value: r76, unc2s: s76 });
+    v.insert(K_R76.to_string(), RmValue { value: r76, unc2s: s76, unit: None });
     let r75 = r76 * r68 * d.u85;
     let rel = ((s68 / r68).powi(2) + (s76 / r76).powi(2)).sqrt();
-    v.insert(K_R75.to_string(), RmValue { value: r75, unc2s: r75 * rel });
+    v.insert(K_R75.to_string(), RmValue { value: r75, unc2s: r75 * rel, unit: None });
     if let Some((t, u)) = t82 {
         let r = d.r82(t);
-        v.insert(K_R82.to_string(), RmValue { value: r, unc2s: (d.r82(t + u) - r).abs() });
+        v.insert(K_R82.to_string(), RmValue { value: r, unc2s: (d.r82(t + u) - r).abs(), unit: None });
     }
     v
 }
@@ -151,7 +199,13 @@ pub fn merge_csv(db: &mut Vec<ReferenceMaterial>, text: &str) -> Result<usize, S
             }
         };
         let m = &mut db[position];
-        m.values.insert(cells[1].to_string(), RmValue { value, unc2s });
+        // an oxide (SiO2) is given in wt%: kept as the element in µg/g, shown as the oxide
+        let (key, unit) = match element_of_oxide(cells[1]) {
+            Some((element, oxide)) => (element.to_string(), Some(oxide.to_string())),
+            None => (cells[1].to_string(), None),
+        };
+        let f = unit_factor(&key, unit.as_deref());
+        m.values.insert(key, RmValue { value: value * f, unc2s: unc2s * f, unit });
         m.confirmed = true;
         m.source = cells.get(4).map_or_else(|| "Imported from a file".to_string(), |s| s.to_string());
         count += 1;
@@ -162,6 +216,41 @@ pub fn merge_csv(db: &mut Vec<ReferenceMaterial>, text: &str) -> Result<usize, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_can_be_shown_as_oxide_wt_pct() {
+        // 72.5 wt% SiO2 is 338 900 µg/g Si
+        let f = unit_factor("Si", Some("SiO2"));
+        assert!((72.5 * f - 338_900.0).abs() < 100.0, "{}", 72.5 * f);
+        assert_eq!(unit_factor("Si", Some("wt%")), 1e4);
+        assert_eq!(unit_factor("Si", None), 1.0);
+        assert_eq!(unit_factor("206Pb/238U", Some("SiO2")), 1.0);
+        assert!(units_for("206Pb/238U").is_empty());
+        let labels: Vec<String> = units_for("Fe").into_iter().map(|u| u.1).collect();
+        assert_eq!(labels, ["µg/g", "wt% Fe", "wt% FeO"]);
+        assert_eq!(element_of_oxide("sio2"), Some(("Si", "SiO2")));
+        assert_eq!(element_of_oxide("Ce"), None);
+        // the unit is saved with the value and old files without it still load
+        let v = RmValue { value: 1.0, unc2s: 0.0, unit: Some("SiO2".into()) };
+        let text = serde_json::to_string(&v).unwrap();
+        assert_eq!(serde_json::from_str::<RmValue>(&text).unwrap(), v);
+        let old: RmValue = serde_json::from_str(r#"{"value": 2.0, "unc2s": 0.1}"#).unwrap();
+        assert_eq!(old.unit, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("unit"));
+    }
+
+    #[test]
+    fn csv_import_takes_oxides_in_wt_pct() {
+        let mut db = Vec::new();
+        merge_csv(&mut db, "material,quantity,value,unc2s\nSYN-GLASS,SiO2,54.1,0.8\nSYN-GLASS,Ce,53,2\n").unwrap();
+        let m = &db[0];
+        let si = m.get("Si").unwrap();
+        assert!((si.value - 54.1 * unit_factor("Si", Some("SiO2"))).abs() < 1e-6);
+        assert!((si.value - 252_900.0).abs() < 100.0, "{}", si.value);
+        assert_eq!(si.unit.as_deref(), Some("SiO2"));
+        assert!(m.get("SiO2").is_none());
+        assert_eq!(m.get("Ce").unwrap().value, 53.0);
+    }
 
     #[test]
     fn labels_match_regardless_of_punctuation() {

@@ -131,7 +131,56 @@ impl Default for SignalState {
     }
 }
 
+/// What the Signal page showed for a session, kept while another session is open.
+#[derive(Clone, Debug)]
+pub struct SignalMemory {
+    pub x: (f64, f64),
+    pub log_y: bool,
+    pub picks: Vec<SeriesKey>,
+    pub channel_tab: ChannelTab,
+    pub active_group: Option<u64>,
+    pub list_group: Option<u64>,
+}
+
 impl SignalState {
+    pub fn memory(&self) -> SignalMemory {
+        SignalMemory {
+            x: self.x,
+            log_y: self.log_y,
+            picks: self.picks.clone(),
+            channel_tab: self.channel_tab,
+            active_group: self.active_group,
+            list_group: self.list_group,
+        }
+    }
+
+    /// Back to what was shown before (after [`Self::reset_for`] the same session);
+    /// channels, groups and a window that no longer exist are left as reset.
+    pub fn restore(&mut self, m: SignalMemory, session: &Session) {
+        let n = session.inputs.channels.len();
+        let ok = |k: &SeriesKey| match k {
+            SeriesKey::Raw(i) => *i < n,
+            _ => true,
+        };
+        if !m.picks.is_empty() && m.picks.iter().all(ok) {
+            self.picks = m.picks;
+        }
+        if m.x.0.is_finite() && m.x.1.is_finite() && m.x.1 > m.x.0 {
+            self.x = m.x;
+            self.needs_fit = false;
+        }
+        self.log_y = m.log_y;
+        self.channel_tab = m.channel_tab;
+        let has = |g: Option<u64>| g.is_none_or(|g| session.groups.iter().any(|x| x.id == g));
+        if has(m.active_group) && m.active_group.is_some() {
+            self.active_group = m.active_group;
+        }
+        if has(m.list_group) {
+            self.list_group = m.list_group;
+        }
+        self.caches.clear();
+    }
+
     pub fn reset_for(&mut self, session: &Session) {
         let inputs = &session.inputs;
         let mut pick = Vec::new();

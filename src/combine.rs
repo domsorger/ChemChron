@@ -794,7 +794,7 @@ fn page_data(app: &mut ChemApp, ui: &mut Ui) {
     let refs_view = app.combine.show_refs;
     let cols = if composition { columns::mineral_columns(&app.data.active, &app.data.trace, refs_view) } else { columns::age_columns(refs_view, true) };
     let cols: Vec<String> = if app.settings.show_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")).collect() };
-    let cols: Vec<String> = if app.settings.show_te_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_ppm") && !c.ends_with("_LOD_ppm")).collect() };
+    let cols: Vec<String> = if app.settings.show_te_uncertainty_columns { cols } else { cols.into_iter().filter(|c| !c.ends_with("_2s_ppm") && !c.ends_with("_2s_rel") && !c.ends_with("_LOD_ppm")).collect() };
     let subset: Vec<usize> = app.data.rows.iter().enumerate().filter(|(_, r)| truthy(r, "Is_Reference") == refs_view).map(|(i, _)| i).collect();
     let cols = columns::keep_for_minerals(cols, subset.iter().map(|i| &app.data.rows[*i]));
     {
@@ -868,7 +868,7 @@ pub fn composition_overview(app: &ChemApp, refs: bool, sd: bool) -> (Vec<Row>, V
     let all_cols = columns::mineral_columns(&app.data.active, &app.data.trace, refs);
     let fields: Vec<String> = all_cols
         .into_iter()
-        .filter(|c| (c.ends_with("_wt%") && !c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")) || (c.ends_with("_ppm") && !c.ends_with("_2s_ppm") && !c.ends_with("_LOD_ppm")))
+        .filter(|c| (c.ends_with("_wt%") && !c.ends_with("_2s_wt%") && !c.ends_with("_DL_wt%")) || (c.ends_with("_ppm") && !c.ends_with("_2s_ppm") && !c.ends_with("_2s_rel") && !c.ends_with("_LOD_ppm")))
         .collect();
     let key = if refs { "Reference" } else { "Flag" };
     let mut groups: Vec<(String, String)> = Vec::new();

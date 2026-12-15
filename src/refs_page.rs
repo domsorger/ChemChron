@@ -11,6 +11,7 @@ use chemchron_core::row::{jnum, jstr, parse_locale, value_text};
 use egui::{RichText, Ui};
 use serde_json::{json, Map, Value};
 use chemchron_laser::theme::{section, tag};
+use chemchron_laser_core::refmat;
 
 #[derive(Default)]
 pub struct RefsUi {
@@ -128,7 +129,10 @@ pub fn page_references(app: &mut ChemApp, ui: &mut Ui) {
             .button("Load the program's list")
             .on_hover_text("Replace the values with the reference list that comes with this version of ChemChron (codes, ages, sources, laser values). Materials only your lab has are kept; the old file is saved next to it as a backup.")
             .clicked();
-        again = ui.button("Recognise references in labels again").on_hover_text("Run the identification over every EPMA analysis again").clicked();
+        again = ui
+            .button("Recognise references in labels again")
+            .on_hover_text("Run the identification over every EPMA analysis and every laser session of the project again: laser groups named like a material of the list (also 001_610, 612_3, BCR2) become that reference material, and groups of one material that differ only by run or spot numbers are joined. Materials chosen by hand are kept.")
+            .clicked();
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
         let Some((sec, code)) = st.chosen.clone() else {
@@ -271,16 +275,42 @@ pub fn page_references(app: &mut ChemApp, ui: &mut Ui) {
                     for k in keys {
                         let v = vals.get_mut(&k).unwrap();
                         ui.label(k.as_str());
+                        // values are kept in µg/g; shown and typed in the chosen unit
+                        let unit = v.get("unit").and_then(|u| u.as_str()).map(str::to_string);
+                        let factor = refmat::unit_factor(&k, unit.as_deref());
                         for f in ["value", "unc2s"] {
-                            let mut x = num(v.get(f)).unwrap_or(0.0);
+                            let mut x = num(v.get(f)).unwrap_or(0.0) / factor;
                             let speed = x.abs().max(1e-6) * 1e-3;
                             if ui.add(egui::DragValue::new(&mut x).speed(speed).max_decimals(8)).changed() {
                                 if let Value::Object(o) = v {
-                                    o.insert(f.into(), json!(x));
+                                    o.insert(f.into(), json!(x * factor));
                                 }
                             }
                         }
-                        ui.label(RichText::new(if k.contains('/') { "ratio" } else { "µg/g" }).color(t.dim).size(11.5));
+                        let units = refmat::units_for(&k);
+                        if units.is_empty() {
+                            ui.label(RichText::new(if k.contains('/') { "ratio" } else { "µg/g" }).color(t.dim).size(11.5));
+                        } else {
+                            let mut chosen = unit.clone();
+                            egui::ComboBox::from_id_salt(("ref_unit", k.as_str()))
+                                .selected_text(refmat::unit_label(&k, unit.as_deref()))
+                                .width(96.0)
+                                .show_ui(ui, |ui| {
+                                    for (u, label) in &units {
+                                        ui.selectable_value(&mut chosen, u.clone(), label);
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Unit the value is shown and typed in. The value itself does not change: switching converts it (e.g. 72.5 wt% SiO2 = 338 900 µg/g Si).");
+                            if chosen != unit {
+                                if let Value::Object(o) = v {
+                                    match &chosen {
+                                        Some(u) => o.insert("unit".into(), json!(u)),
+                                        None => o.remove("unit"),
+                                    };
+                                }
+                            }
+                        }
                         if ui.small_button("x").clicked() {
                             remove = Some(k.clone());
                         }
@@ -291,9 +321,16 @@ pub fn page_references(app: &mut ChemApp, ui: &mut Ui) {
                     vals.remove(&r);
                 }
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut st.new_key).hint_text("206Pb/238U or element, e.g. Ce").desired_width(200.0));
-                    if ui.button("Add value").clicked() && !st.new_key.trim().is_empty() {
-                        vals.entry(st.new_key.trim().to_string()).or_insert_with(|| json!({"value": 0.0, "unc2s": 0.0}));
+                    ui.add(egui::TextEdit::singleline(&mut st.new_key).hint_text("206Pb/238U, element (Ce) or oxide (SiO2)").desired_width(230.0));
+                    if ui.button("Add value").on_hover_text("An oxide (e.g. SiO2) is added as its element, shown and typed in oxide wt%").clicked() && !st.new_key.trim().is_empty() {
+                        match refmat::element_of_oxide(&st.new_key) {
+                            Some((element, oxide)) => {
+                                vals.entry(element.to_string()).or_insert_with(|| json!({"value": 0.0, "unc2s": 0.0, "unit": oxide}));
+                            }
+                            None => {
+                                vals.entry(st.new_key.trim().to_string()).or_insert_with(|| json!({"value": 0.0, "unc2s": 0.0}));
+                            }
+                        }
                         st.new_key.clear();
                     }
                 });
@@ -348,6 +385,48 @@ pub fn page_references(app: &mut ChemApp, ui: &mut Ui) {
     }
     if again {
         app.reprocess("reference materials changed");
+        recognise_laser(app);
+    }
+}
+
+/// Reference materials recognised again in every laser session of the project.
+fn recognise_laser(app: &mut ChemApp) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut report = |name: String, r: &chemchron_laser_core::project::Recognised| {
+        let mut parts = Vec::new();
+        if !r.linked.is_empty() {
+            parts.push(r.linked.iter().map(|(g, m)| format!("{g} is {m}")).collect::<Vec<_>>().join(", "));
+        }
+        if !r.joined.is_empty() {
+            parts.push(r.joined.iter().map(|(g, into)| format!("{g} joined {into}")).collect::<Vec<_>>().join(", "));
+        }
+        if !parts.is_empty() {
+            lines.push(format!("{name}: {}", parts.join("; ")));
+        }
+    };
+    if !app.laser.is_empty() && !app.laser.is_demo() {
+        let r = chemchron_laser_core::project::recognise_references(&mut app.laser.session);
+        if !r.linked.is_empty() || !r.joined.is_empty() {
+            // one undo step (recorded when the laser part is drawn next), results at once
+            app.laser.changed = true;
+            app.laser.unsaved = true;
+            app.laser.recalculate();
+        }
+        report(crate::laser_sessions::session_name(&app.laser.session), &r);
+    }
+    for w in app.laser_waiting.iter_mut() {
+        let r = chemchron_laser_core::project::recognise_references(&mut w.session);
+        if !r.linked.is_empty() || !r.joined.is_empty() {
+            w.unsaved = true;
+        }
+        report(w.name(), &r);
+    }
+    if lines.is_empty() {
+        if !app.laser.is_empty() || !app.laser_waiting.is_empty() {
+            app.say("Laser sessions: no new reference materials found in the group names.", false);
+        }
+    } else {
+        app.say(format!("Laser sessions: {}.", lines.join(" · ")), false);
     }
 }
 

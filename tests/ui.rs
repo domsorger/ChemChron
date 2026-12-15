@@ -321,7 +321,11 @@ fn alternative_codes_identify_reference_materials_and_reference_files_join_them(
     assert_eq!(wc["age"], 425.0, "kept");
     assert_eq!(wc["laser"]["values"]["206Pb/238U"]["value"], 0.06811);
     assert!(wc["aliases"].as_array().unwrap().iter().any(|a| a == "M_44069"));
-    assert_eq!(nested["Glass"]["NIST612"]["laser"]["values"]["CaO"]["value"], 119000.0);
+    // an oxide in wt% is kept as its element in µg/g (11.9 wt% CaO = 85 049 µg/g Ca), shown as CaO
+    let ca = &nested["Glass"]["NIST612"]["laser"]["values"]["Ca"];
+    assert!((ca["value"].as_f64().unwrap() - 85_049.0).abs() < 10.0, "{ca}");
+    assert_eq!(ca["unit"], "CaO");
+    assert!(nested["Glass"]["NIST612"]["laser"]["values"].get("CaO").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -413,6 +417,36 @@ fn demo_brings_laser_and_epma_data_of_the_same_spots() {
         h.state_mut().combine.page = p;
         h.run_steps(2);
     }
+}
+
+#[test]
+fn switching_laser_sessions_keeps_channels_zoom_and_selected_analysis() {
+    let mut h = harness(false);
+    chemchron::demo::load(h.state_mut());
+    h.state_mut().part = Part::Laser;
+    h.run_steps(2);
+    let first = h.state().laser.session.name.clone();
+    let id = h.state().laser.session.selections[5].id;
+    let picks = vec![chemchron_laser_core::drs::SeriesKey::Raw(1), chemchron_laser_core::drs::SeriesKey::Raw(2)];
+    {
+        let l = &mut h.state_mut().laser;
+        l.selected = Some(id);
+        l.signal.picks = picks.clone();
+        l.signal.x = (100.0, 160.0);
+        l.signal.log_y = false;
+    }
+    chemchron::laser_sessions::switch_to(h.state_mut(), 0);
+    h.run_steps(2);
+    assert_ne!(h.state().laser.session.name, first);
+    let back = h.state().laser_waiting.iter().position(|w| w.session.name == first).unwrap();
+    chemchron::laser_sessions::switch_to(h.state_mut(), back);
+    h.run_steps(2);
+    let l = &h.state().laser;
+    assert_eq!(l.session.name, first);
+    assert_eq!(l.selected, Some(id));
+    assert_eq!(l.signal.picks, picks);
+    assert_eq!(l.signal.x, (100.0, 160.0));
+    assert!(!l.signal.log_y);
 }
 
 #[test]

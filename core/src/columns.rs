@@ -254,6 +254,9 @@ pub fn display_name(col: &str) -> String {
     }
     let sig = |x: &str| x.replace('_', " ").split(' ').map(|w| if w == "2s" { "2σ" } else { w }).collect::<Vec<_>>().join(" ");
     if let Some((el, kind)) = crate::trace::trace_field(col) {
+        if kind == "2s_rel" {
+            return format!("{el} 2σ (%)");
+        }
         let k = match kind {
             "2s_ppm" => " 2σ",
             "LOD_ppm" => " d.l.",
@@ -309,7 +312,7 @@ pub fn mineral_block(col: &str) -> &'static str {
         "Formula"
     } else if col == "Below_DL" || col == "TE_Below_DL" {
         "b.d.l."
-    } else if col.ends_with("_ppm") {
+    } else if col.ends_with("_ppm") || col.ends_with("_2s_rel") {
         "Trace elements (µg/g)"
     } else if col.ends_with("_wt%") {
         "Raw data (wt%)"
@@ -339,6 +342,9 @@ pub fn decimals_for(col: &str, dp: &DecimalPlaces) -> Option<usize> {
     // laser contents (µg/g) with their 2s and detection limits, and U–Pb ratios
     if col.ends_with("_ppm") {
         return Some(dp.conc);
+    }
+    if col.ends_with("_2s_rel") {
+        return Some(1);
     }
     if col.starts_with("UPb_r") && !col.contains("rho") {
         return Some(dp.ratio);

@@ -190,6 +190,90 @@ pub fn material_for_name<'a>(rms: &'a [crate::refmat::ReferenceMaterial], name: 
     })
 }
 
+/// What recognising reference materials in a laser session's group names did.
+#[derive(Clone, Debug, Default)]
+pub struct Recognised {
+    /// Groups made reference materials: (group, material).
+    pub linked: Vec<(String, String)>,
+    /// Groups of one material joined: (group taken in, group it joined).
+    pub joined: Vec<(String, String)>,
+}
+
+/// Recognises reference materials in a laser session's group names again,
+/// with the current list: a group named like a material (also "001_610",
+/// "612_3" or "BCR2") without a material gets it; groups of the same
+/// material whose names differ only by run or spot numbers ("001_610",
+/// "002_610") are joined into one, named like the material's label ("610").
+/// Groups with a material chosen by hand keep it.
+pub fn recognise_references(session: &mut Session) -> Recognised {
+    let mut out = Recognised::default();
+    let rms = session.rms.clone();
+    let known = |n: &str| rms.iter().any(|m| m.matches_label(n));
+    let canonical = |name: &str| crate::autosel::group_names_known(&[name.to_string()], &known).remove(0);
+    for g in session.groups.iter_mut().filter(|g| g.kind != GroupKind::Baseline && g.rm.is_none()) {
+        let c = canonical(&g.name);
+        if let Some(m) = material_for_name(&rms, &c).or_else(|| material_for_name(&rms, &g.name)) {
+            g.rm = Some(m.name.clone());
+            g.kind = GroupKind::ReferenceMaterial;
+            out.linked.push((g.name.clone(), m.name.clone()));
+        }
+    }
+    // join groups of one material that only differ by numbers
+    let groups: Vec<(u64, String, Option<String>, String)> = session
+        .groups
+        .iter()
+        .filter(|g| g.kind == GroupKind::ReferenceMaterial)
+        .map(|g| (g.id, g.name.clone(), g.rm.clone(), canonical(&g.name)))
+        .collect();
+    let mut seen: Vec<(Option<String>, String, u64)> = Vec::new();
+    let mut joins: Vec<(u64, u64)> = Vec::new();
+    // a group already called by the short name is the one the others join
+    let mut order = groups.clone();
+    order.sort_by_key(|g| g.1 != g.3);
+    for (id, _, rm, c) in &order {
+        match seen.iter().find(|s| s.0 == *rm && s.1 == *c) {
+            Some(s) => joins.push((*id, s.2)),
+            None => seen.push((rm.clone(), c.clone(), *id)),
+        }
+    }
+    if joins.is_empty() {
+        return out;
+    }
+    let name_of = |id: u64, s: &Session| s.group(id).map_or(String::new(), |g| g.name.clone());
+    for (from, into) in &joins {
+        out.joined.push((name_of(*from, session), String::new()));
+        for s in session.selections.iter_mut().filter(|s| s.group == *from) {
+            s.group = *into;
+        }
+        let te = &mut session.settings.te;
+        if te.primary_group == Some(*from) {
+            te.primary_group = Some(*into);
+        }
+        for g in te.channel_group.values_mut() {
+            if *g == *from {
+                *g = *into;
+            }
+        }
+        if session.settings.upb.primary_group == Some(*from) {
+            session.settings.upb.primary_group = Some(*into);
+        }
+    }
+    let gone: Vec<u64> = joins.iter().map(|j| j.0).collect();
+    session.groups.retain(|g| !gone.contains(&g.id));
+    // the group the others joined gets the short name
+    for (_, into) in &joins {
+        if let Some(c) = groups.iter().find(|g| g.0 == *into).map(|g| g.3.clone()) {
+            if let Some(g) = session.groups.iter_mut().find(|g| g.id == *into) {
+                g.name = c;
+            }
+        }
+    }
+    for (k, (_, into)) in joins.iter().enumerate() {
+        out.joined[k].1 = name_of(*into, session);
+    }
+    out
+}
+
 /// Internal-standard contents of the reference materials from their accepted
 /// values: every group whose material has a value for the internal-standard
 /// element uses it (a typed group value, a sum of oxides and the spots' own
