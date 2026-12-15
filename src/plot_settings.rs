@@ -52,7 +52,8 @@ pub fn to_value(app: &ChemApp) -> Value {
         "age_distribution": {"groups": picks_to(&c.dist_sel), "kind": c.dist_kind, "type": c.dist_type, "pool": c.dist_pool, "bandwidth": c.dist_bw},
         "long_term": {"upb": c.lt_upb, "type": c.lt_type, "mineral": c.lt_mineral},
         "profiles": {"manual": serde_json::to_value(&c.prof_manual).unwrap_or(Value::Null), "colours": serde_json::to_value(&c.prof_colours).unwrap_or(Value::Null),
-                     "left": c.prof_left, "right": c.prof_right, "all_points": c.prof_all_points},
+                     "left": c.prof_left, "right": c.prof_right, "all_points": c.prof_all_points,
+                     "laser_line": c.prof_laser_line, "marker": c.prof_marker},
     })
 }
 
@@ -127,6 +128,10 @@ pub fn apply(app: &mut ChemApp, v: &Value) {
     }
     if let Some(x) = m.get("right").and_then(|x| serde_json::from_value(x.clone()).ok()) {
         c.prof_right = x;
+    }
+    b(&m, "laser_line", &mut c.prof_laser_line);
+    if let Some(x) = m.get("marker").and_then(|x| x.as_f64()).filter(|x| (1.0..=8.0).contains(x)) {
+        c.prof_marker = x as f32;
     }
     b(&m, "all_points", &mut c.prof_all_points);
     let m = o("composition");

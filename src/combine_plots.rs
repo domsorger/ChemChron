@@ -839,12 +839,14 @@ pub fn page_profiles(app: &mut ChemApp, ui: &mut Ui) {
         Some(m) => m.name.clone(),
         None => format!("Profile {}", c.prof_name),
     };
-    let fig = plots::profile(&app.data.rows, &pts, &named(&c.prof_left), &named(&c.prof_right), &title, &c.prof_colours);
+    let marker = if c.prof_marker > 0.0 { c.prof_marker } else { 2.5 };
+    let fig = plots::profile(&app.data.rows, &pts, &named(&c.prof_left), &named(&c.prof_right), &title, &c.prof_colours, c.prof_laser_line, marker);
     // the colours in use, for the Colours menu
     let in_use: Vec<(String, Color32)> = fig.legend.iter().zip(c.prof_left.iter().chain(&c.prof_right)).map(|((_, col), f)| (f.clone(), *col)).collect();
     let fig = crate::figure::with_view(fig, &app.combine.prof_view);
     let mut save = false;
     let mut copy = false;
+    let (mut laser_line, mut marker_size) = (c.prof_laser_line, marker);
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!(
@@ -856,11 +858,17 @@ pub fn page_profiles(app: &mut ChemApp, ui: &mut Ui) {
             .size(12.0),
         );
         save = ui.button("Save figure…").clicked();
+        ui.checkbox(&mut laser_line, "Line through laser spots").on_hover_text("Join the laser spots without EPMA analysis (open symbols) with a line of their own");
+        ui.label(RichText::new("Symbols").color(t.dim).size(12.0));
+        ui.add(egui::DragValue::new(&mut marker_size).range(1.0..=8.0).speed(0.05).max_decimals(1)).on_hover_text("Size of the points");
         let entries: Vec<(String, String, Color32)> = in_use.iter().map(|(f, c)| (f.clone(), display_name(f), *c)).collect();
         colour_window(ui, "Profile colours", "cc_profile_colour", &entries, "Colours of the plotted quantities (saved with the project)");
         copy = ui.button("Copy table").on_hover_text("Label, distance and the plotted quantities, tab-separated, for a spreadsheet").clicked();
         chemchron_laser::theme::info(ui, &t, "Points of a profile are analyses labelled \"<name> Line <number>\". EPMA points with stage positions (X, Y) are placed by their projection on the line from the first to the last point; without positions by their number and the EPMA step. Laser spots without an EPMA analysis of their own (other labels or other points) follow the laser step and start, so the two lines can be lined up. Laser contents of a spot with the same label as an EPMA point sit on that point. Mouse wheel zooms, a saved figure keeps the view.");
     });
+    app.combine.prof_laser_line = laser_line;
+    app.combine.prof_marker = marker_size;
+    let c = &app.combine;
     if copy {
         let mut out = String::from("Label\tDistance (µm)\tLaser only");
         let all: Vec<String> = c.prof_left.iter().chain(&c.prof_right).cloned().collect();

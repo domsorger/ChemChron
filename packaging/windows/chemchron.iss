@@ -1,9 +1,9 @@
 ; Windows installer for ChemChron (Inno Setup 6). Built by the GitHub workflow:
-;   ISCC.exe /DAppVersion=1.2.3 packaging\windows\chemchron.iss
+;   ISCC.exe /DAppVersion=1.2.4 packaging\windows\chemchron.iss
 ; It expects dist\ChemChron.exe and dist\ChemChron.ico next to it (made by the workflow).
 
 #ifndef AppVersion
-  #define AppVersion "1.2.3"
+  #define AppVersion "1.2.4"
 #endif
 
 [Setup]

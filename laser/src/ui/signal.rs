@@ -26,7 +26,7 @@ pub fn short_channels(channels: &[String], total: usize) -> String {
 }
 
 /// Minerals a laser group can be (sent with the results to ChemChron).
-pub const MINERALS: [&str; 10] = ["Monazite", "Xenotime", "Zircon", "Apatite", "Titanite", "Rutile", "Allanite", "Thorite", "Uraninite", "Thorianite"];
+pub const MINERALS: [&str; 11] = ["Monazite", "Xenotime", "Zircon", "Apatite", "Titanite", "Rutile", "Allanite", "Thorite", "Uraninite", "Thorianite", "Glass"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum DragKind {

@@ -766,8 +766,10 @@ fn nice_ticks(lo: f64, hi: f64, n: usize) -> Vec<f64> {
 /// quantities are drawn with full lines; right-axis ones (e.g. low contents
 /// next to high ones) with dashed lines, scaled onto the plot, their axis
 /// values written along the right edge in their colour. Laser spots without
-/// EPMA analysis are open symbols.
-pub fn profile(rows: &[Row], pts: &[chemchron_core::profile::ProfilePoint], left: &[(String, String)], right: &[(String, String)], title: &str, colours: &BTreeMap<String, [u8; 3]>) -> Figure {
+/// EPMA analysis are open symbols; `laser_line` joins those with a line of
+/// their own, `marker` is the symbol size.
+#[allow(clippy::too_many_arguments)]
+pub fn profile(rows: &[Row], pts: &[chemchron_core::profile::ProfilePoint], left: &[(String, String)], right: &[(String, String)], title: &str, colours: &BTreeMap<String, [u8; 3]>, laser_line: bool, marker: f32) -> Figure {
     let colour_of = |field: &str, k: usize| colours.get(field).map_or_else(|| default_profile_colour(field).unwrap_or(PROFILE_COLOURS[k % PROFILE_COLOURS.len()]), |c| Color32::from_rgb(c[0], c[1], c[2]));
     let left_label = if left.len() == 1 { left[0].1.clone() } else { left.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join(", ") };
     let mut f = Figure::new(title, "Distance (µm)", &left_label);
@@ -781,8 +783,11 @@ pub fn profile(rows: &[Row], pts: &[chemchron_core::profile::ProfilePoint], left
         k += 1;
         let s = series(field);
         f.line(s.iter().filter(|x| !x.3).map(|x| (x.0, x.1)).collect(), c, 1.3);
+        if laser_line {
+            f.line(s.iter().filter(|x| x.3).map(|x| (x.0, x.1)).collect(), c, 0.9);
+        }
         for (d, v, r, laser) in &s {
-            f.items.push(Item::Marker { x: *d, y: *v, color: c, size: 3.5, hollow: *laser, id: None, hover: vec![text(&rows[*r], "Label"), format!("{d:.1} µm"), format!("{label} {}", fmt5(*v))] });
+            f.items.push(Item::Marker { x: *d, y: *v, color: c, size: marker, hollow: *laser, id: None, hover: vec![text(&rows[*r], "Label"), format!("{d:.1} µm"), format!("{label} {}", fmt5(*v))] });
         }
         legend.push((label.clone(), c));
     }
@@ -807,8 +812,11 @@ pub fn profile(rows: &[Row], pts: &[chemchron_core::profile::ProfilePoint], left
         k += 1;
         let s = series(field);
         f.dashed(s.iter().filter(|x| !x.3).map(|x| (x.0, map(x.1))).collect(), c, 1.3);
+        if laser_line {
+            f.dashed(s.iter().filter(|x| x.3).map(|x| (x.0, map(x.1))).collect(), c, 0.9);
+        }
         for (d, v, r, laser) in &s {
-            f.items.push(Item::Marker { x: *d, y: map(*v), color: c, size: 3.5, hollow: *laser, id: None, hover: vec![text(&rows[*r], "Label"), format!("{d:.1} µm"), format!("{label} {} (right axis)", fmt5(*v))] });
+            f.items.push(Item::Marker { x: *d, y: map(*v), color: c, size: marker, hollow: *laser, id: None, hover: vec![text(&rows[*r], "Label"), format!("{d:.1} µm"), format!("{label} {} (right axis)", fmt5(*v))] });
         }
         legend.push((format!("{label} (right axis)"), c));
         right_names.push(label.clone());

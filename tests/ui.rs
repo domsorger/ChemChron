@@ -420,6 +420,42 @@ fn demo_brings_laser_and_epma_data_of_the_same_spots() {
 }
 
 #[test]
+fn laser_spots_without_epma_follow_their_laser_group() {
+    let mut h = harness(false);
+    chemchron::demo::load(h.state_mut());
+    // the trace-element session of the demo (glasses NIST 610 and 612)
+    chemchron::laser_sessions::switch_to(h.state_mut(), 0);
+    chemchron::combine::link_laser_now(h.state_mut());
+    let app = h.state();
+    let s = &app.laser.session;
+    let mut glass = 0;
+    let mut samples = 0;
+    for sel in &s.selections {
+        let Some(g) = s.group_of(sel) else { continue };
+        let key = chemchron_core::trace::normalize_label(&chemchron::link::spot_label(&sel.label));
+        let Some(r) = app.data.rows.iter().find(|r| chemchron_core::row::truthy(r, "No_EPMA") && chemchron_core::trace::normalize_label(&chemchron_core::row::text(r, "Label")) == key) else { continue };
+        match g.kind {
+            chemchron_laser_core::model::GroupKind::ReferenceMaterial => {
+                assert!(chemchron_core::row::truthy(r, "Is_Reference"), "{} is a reference", sel.label);
+                assert!(!chemchron_core::row::text(r, "Reference").is_empty());
+                if s.rm_of(g.id).is_some_and(|m| m.matrix == "Glass") {
+                    assert_eq!(chemchron_core::row::text(r, "Mineral"), "Glass", "{}", sel.label);
+                    glass += 1;
+                }
+            }
+            chemchron_laser_core::model::GroupKind::Sample => {
+                assert!(!chemchron_core::row::truthy(r, "Is_Reference"), "{}", sel.label);
+                assert_eq!(chemchron_core::row::text(r, "Flag"), g.name, "{}", sel.label);
+                samples += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(glass >= 4, "glass rows {glass}");
+    let _ = samples;
+}
+
+#[test]
 fn switching_laser_sessions_keeps_channels_zoom_and_selected_analysis() {
     let mut h = harness(false);
     chemchron::demo::load(h.state_mut());

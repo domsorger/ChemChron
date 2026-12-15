@@ -11,7 +11,7 @@ authors:
   - family-names: "Sorger"
     given-names: "Dominik"
     affiliation: "Department of Earth Sciences, University of Graz, Austria"
-version: "1.2.3"
+version: "1.2.4"
 doi: 10.5281/zenodo.24317050
 date-released: "2026-12-15"
 license: GPL-3.0-or-later

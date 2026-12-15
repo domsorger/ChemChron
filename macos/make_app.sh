@@ -31,8 +31,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>ChemChron</string>
   <key>CFBundleDisplayName</key><string>ChemChron</string>
   <key>CFBundleIdentifier</key><string>eu.chemchron.app</string>
-  <key>CFBundleVersion</key><string>1.2.3</string>
-  <key>CFBundleShortVersionString</key><string>1.2.3</string>
+  <key>CFBundleVersion</key><string>1.2.4</string>
+  <key>CFBundleShortVersionString</key><string>1.2.4</string>
   <key>CFBundleExecutable</key><string>ChemChron</string>
   <key>CFBundleIconFile</key><string>ChemChron</string>
   <key>CFBundlePackageType</key><string>APPL</string>

@@ -740,15 +740,16 @@ impl Session {
         }
     }
 
-    /// Mineral of a group: chosen, else its reference material's matrix when
-    /// that is a mineral, else monazite.
+    /// Mineral of a group: chosen, else its reference material's matrix (a
+    /// glass is "Glass"), else monazite.
     pub fn mineral_of(&self, group: u64) -> String {
         let Some(g) = self.group(group) else { return "Monazite".into() };
         if let Some(m) = g.mineral.as_ref().filter(|m| !m.is_empty()) {
             return m.clone();
         }
         match self.rm_of(group).map(|m| m.matrix.clone()) {
-            Some(m) if !m.is_empty() && !m.eq_ignore_ascii_case("glass") => m,
+            Some(m) if m.eq_ignore_ascii_case("glass") => "Glass".into(),
+            Some(m) if !m.is_empty() => m,
             _ => "Monazite".into(),
         }
     }

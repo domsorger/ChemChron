@@ -105,7 +105,7 @@ pub const PARENT_OXIDES: [&str; 3] = ["ThO2", "UO2", "PbO"];
 /// as before. F and Cl are elements, counted with their oxygen equivalent.
 pub const MAJOR_OXIDES: [&str; 9] = ["Na2O", "MgO", "K2O", "TiO2", "Cr2O3", "MnO", "FeO", "F", "Cl"];
 /// Minerals and phases analysed for their composition only (no chemical age).
-pub const COMPOSITION_PHASES: [&str; 2] = ["Garnet", "Melt"];
+pub const COMPOSITION_PHASES: [&str; 3] = ["Garnet", "Melt", "Glass"];
 
 /// A mineral or phase the program knows (dated or composition only).
 pub fn known_mineral(m: &str) -> bool {

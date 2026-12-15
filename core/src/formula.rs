@@ -298,6 +298,15 @@ pub fn write_mineral_fields(row: &mut Row, w: &OxideWt, active: &[String], miner
     for o in MELT_OXIDES {
         row.remove(&format!("{o}_anh"));
     }
+    if mineral == "Glass" {
+        // a reference glass (NIST 61x, BCR-2G …): composition only, no formula
+        set(row, "Mineral", jstr(mineral));
+        set(row, "Mineral_Formula", jstr(""));
+        for ox in all_oxides(active) {
+            row.remove(&af_field(&ox));
+        }
+        return;
+    }
     if mineral == "Melt" {
         // a glass has no structural formula
         set(row, "Mineral", jstr(mineral));

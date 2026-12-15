@@ -135,6 +135,10 @@ pub struct CombineState {
     pub prof_all_points: bool,
     /// Colours chosen for the profile's quantities (else the default ones).
     pub prof_colours: std::collections::BTreeMap<String, [u8; 3]>,
+    /// Join the laser spots without EPMA analysis (open symbols) with a line too.
+    pub prof_laser_line: bool,
+    /// Symbol size of the profile points.
+    pub prof_marker: f32,
     pub prof_view: View,
     /// Profiles put together by hand, and the one shown (else a label profile).
     pub prof_manual: Vec<chemchron_core::profile::ManualProfile>,
@@ -195,6 +199,7 @@ pub fn init_defaults(c: &mut CombineState) {
     c.lt_mineral = DEFAULT_MINERAL.into();
     c.upb_mineral = DEFAULT_MINERAL.into();
     c.new_mineral = DEFAULT_MINERAL.into();
+    c.prof_marker = 2.5;
     c.ree_y = true;
     c.ree_groups = false;
     c.include_laser_refs = true;
@@ -476,6 +481,47 @@ fn apply_pending(app: &mut ChemApp) {
             }
         }
         let mut new_te = 0;
+        // from the laser part a spot without EPMA analysis follows its laser
+        // group: a reference material (glasses too) or the sample group
+        let laser_groups: std::collections::HashMap<String, (Option<String>, String)> = if p.from_laser {
+            let s = &app.laser.session;
+            s.selections
+                .iter()
+                .filter_map(|sel| {
+                    let g = s.group_of(sel)?;
+                    let key = chemchron_core::trace::normalize_label(&crate::link::spot_label(&sel.label));
+                    match g.kind {
+                        chemchron_laser_core::model::GroupKind::Baseline => None,
+                        chemchron_laser_core::model::GroupKind::ReferenceMaterial => {
+                            let rm = s.rm_of(g.id).map(|m| m.name.clone()).or_else(|| g.rm.clone())?;
+                            let code = crate::refsync::lab_code_of_laser_rm(&app.settings.refs_nested, &rm).unwrap_or(rm);
+                            Some((key, (Some(code), String::new())))
+                        }
+                        chemchron_laser_core::model::GroupKind::Sample => Some((key, (None, g.name.clone()))),
+                    }
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
+        let follow_group = |row: &mut Row, key: &str| {
+            if let Some((code, group)) = laser_groups.get(key) {
+                set(row, "Is_Reference", serde_json::Value::Bool(code.is_some()));
+                set(row, "Reference", jstr(code.clone().unwrap_or_default()));
+                set(row, "Flag", jstr(if code.is_some() { "" } else { group.as_str() }));
+            }
+        };
+        for (i, ri) in &matched {
+            let row = &mut app.data.rows[*i];
+            if truthy(row, "No_EPMA") {
+                follow_group(row, &imp.records[*ri].key);
+            } else if text(row, "Flag").is_empty() && !truthy(row, "Is_Reference") {
+                // an EPMA analysis without sample group takes the laser one
+                if let Some((None, group)) = laser_groups.get(&imp.records[*ri].key) {
+                    set(row, "Flag", jstr(group));
+                }
+            }
+        }
         // inclusion analyses never have an EPMA analysis of their own: they always become rows
         let inclusions: std::collections::HashMap<String, String> = app
             .laser
@@ -496,6 +542,9 @@ fn apply_pending(app: &mut ChemApp) {
                     for (k, v) in up {
                         app.data.rows[i].insert(k, v);
                     }
+                    if !inclusions.contains_key(&rec.key) {
+                        follow_group(&mut app.data.rows[i], &rec.key);
+                    }
                     continue;
                 }
                 let mut base = Row::new();
@@ -511,6 +560,7 @@ fn apply_pending(app: &mut ChemApp) {
                     None => {
                         set(&mut base, "Flag", blank());
                         set(&mut base, "Comment", jstr("imported trace elements only (no EPMA data)"));
+                        follow_group(&mut base, &rec.key);
                     }
                 }
                 set(&mut base, "Include_In_Average", serde_json::Value::Bool(true));
