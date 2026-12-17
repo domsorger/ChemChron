@@ -379,7 +379,13 @@ pub fn sync(app: &mut ChemApp) {
     }
     st.session_key = key;
     st.session_json = serde_json::to_string(&app.laser.session.rms).unwrap_or_default();
-    st.lab_json = serde_json::to_string(&laser_list(&app.settings.refs_nested)).unwrap_or_default();
+    let lab = laser_list(&app.settings.refs_nested);
+    let lab_json = serde_json::to_string(&lab).unwrap_or_default();
+    if lab_json != st.lab_json || app.laser.lab_rms.is_empty() {
+        // new data is grouped with the lab's codes at once
+        app.laser.lab_rms = lab;
+    }
+    st.lab_json = lab_json;
     app.rm_state = st;
 }
 

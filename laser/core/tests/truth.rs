@@ -190,6 +190,45 @@ fn every_export_runs_and_says_how_values_were_made() {
 }
 
 #[test]
+fn the_export_holds_only_what_is_ticked_in_every_file_type() {
+    let s = demo_session(1);
+    let red = reduce(&s);
+    let sample_b = group_id(&s, "Sample B");
+    let mut choice = export::ExportChoice::default();
+    choice.upb_ratios = false;
+    choice.corrected = false;
+    choice.group_ages = false;
+    choice.skip_groups.insert(sample_b);
+    let sheets = export::export_sheets(&s, &red, &choice);
+    let names: Vec<&str> = sheets.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["Metadata", "Results", "QA-QC"]);
+    let results = &sheets[1].1;
+    assert!(results.headers.iter().any(|h| h == "Age 206Pb/238U (Ma)"));
+    assert!(!results.headers.iter().any(|h| h == "207Pb/235U Int2SE" || h == "Age 206/238 corr (Ma)"));
+    assert!(results.rows.iter().all(|r| r.len() == results.headers.len()));
+    let group_col = results.headers.iter().position(|h| h == "Group").unwrap();
+    assert!(results.rows.iter().all(|r| !matches!(&r[group_col], export::Cell::Text(g) if g == "Sample B")));
+    assert!(!results.rows.is_empty());
+    let dir = std::env::temp_dir().join(format!("chemchron-laser-choice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    export::write_xlsx_with(&s, &red, &choice, &dir.join("r.xlsx")).unwrap();
+    export::write_ods_with(&s, &red, &choice, &dir.join("r.ods")).unwrap();
+    let ods = std::fs::read(dir.join("r.ods")).unwrap();
+    assert!(ods.starts_with(b"PK") && ods.windows(46).any(|w| w == b"application/vnd.oasis.opendocument.spreadsheet"));
+    let files = export::write_csv_with(&s, &red, &choice, &dir.join("r.csv")).unwrap();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(dir.join("r_qa-qc.csv").exists());
+    choice.metadata = false;
+    let text = {
+        export::write_csv_with(&s, &red, &choice, &dir.join("r.csv")).unwrap();
+        std::fs::read_to_string(dir.join("r.csv")).unwrap()
+    };
+    assert!(!text.starts_with('#'));
+    let nothing = export::ExportChoice { metadata: false, results: false, inclusions: false, qaqc: false, group_ages: false, ..Default::default() };
+    assert!(export::write_xlsx_with(&s, &red, &nothing, &dir.join("n.xlsx")).is_err());
+}
+
+#[test]
 fn session_file_is_readable_and_round_trips() {
     let mut s = demo_session(1);
     s.settings.upb.common_method = CommonPbMethod::Pb207;

@@ -773,6 +773,22 @@ impl TraceApp {
             form_row(ui, &t, "Calibration ref.", |ui| {
                 changed |= Self::group_combo(ui, "te_primary", &mut e.primary_group, &rm_groups);
             });
+            // how each calibration material is followed through time (the
+            // calibration reference, and those chosen for single elements)
+            let mut cal_groups: Vec<u64> = e.primary_group.into_iter().collect();
+            for g in e.channel_group.values() {
+                if !cal_groups.contains(g) {
+                    cal_groups.push(*g);
+                }
+            }
+            for (k, id) in cal_groups.iter().enumerate() {
+                if let Some(g) = self.session.groups.iter_mut().find(|g| g.id == *id) {
+                    let label = if k == 0 { "Drift correction".to_string() } else { format!("Drift, {}", g.name) };
+                    form_row(ui, &t, &label, |ui| {
+                        changed |= Self::interp_combo(ui, &format!("te_interp_{id}"), &mut g.interp);
+                    });
+                }
+            }
             changed |= ui.checkbox(&mut e.use_internal_standard, "Use an internal standard").on_hover_text("Off gives semi-quantitative values").changed();
             if e.use_internal_standard {
                 form_row(ui, &t, "Internal standard", |ui| {

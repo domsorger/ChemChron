@@ -84,6 +84,8 @@ pub fn import_from(s: &mut Settings, other: &Path) -> Result<String, String> {
     }
     s.decay = o.decay;
     s.decimals = o.decimals;
+    s.decimals_combined = o.decimals_combined;
+    s.decimals_laser = o.decimals_laser;
     s.uncertainty = o.uncertainty;
     s.upb = o.upb;
     s.flag_colors.extend(o.flag_colors);

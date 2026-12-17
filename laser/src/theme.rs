@@ -282,7 +282,18 @@ pub fn fmt_sig(v: f64, digits: usize) -> String {
     format!("{v:.decimals$}")
 }
 
-/// A value with its uncertainty, both shown to the digits the uncertainty supports.
+/// Decimals of relative uncertainties (%) on the laser pages.
+pub static REL_DECIMALS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+/// A relative uncertainty in % with the chosen decimals.
+pub fn fmt_rel(pct: f64) -> String {
+    if !pct.is_finite() {
+        return "–".to_string();
+    }
+    let d = REL_DECIMALS.load(std::sync::atomic::Ordering::Relaxed);
+    format!("{pct:.d$}")
+}
+
 /// Fixed decimals for the laser pages (Settings > Display settings), or none:
 /// (ages, ratios, contents); usize::MAX means by the uncertainty.
 pub static FIXED_DECIMALS: [std::sync::atomic::AtomicUsize; 3] =
@@ -306,6 +317,11 @@ pub fn fmt_pm_kind(v: f64, u: f64, kind: ValueKind) -> String {
         return format!("{v:.d$} ± –");
     }
     format!("{v:.d$} ± {u:.d$}")
+}
+
+/// An age ± uncertainty with the decimals set for ages.
+pub fn fmt_age(v: f64, u: f64) -> String {
+    fmt_pm_kind(v, u, ValueKind::Age)
 }
 
 /// A value and its uncertainty as two texts, with the decimals of [`fmt_pm_kind`].

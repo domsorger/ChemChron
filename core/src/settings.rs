@@ -142,7 +142,12 @@ impl Default for PlotExport {
 pub struct Settings {
     pub dir: PathBuf,
     pub decay: DecayConstants,
+    /// Decimal places shown in the EPMA part (values are stored in full).
     pub decimals: DecimalPlaces,
+    /// Decimal places shown in Combined results and its exports.
+    pub decimals_combined: DecimalPlaces,
+    /// Decimal places shown in the LA-ICP-MS part.
+    pub decimals_laser: crate::constants::LaserDecimals,
     /// mineral -> code -> {name, age, age_2s, source, age_68, ...}
     pub refs_nested: Map<String, Value>,
     pub uncertainty: BTreeMap<String, MineralUncertainty>,
@@ -213,6 +218,8 @@ impl Default for Settings {
             dir: config_dir(),
             decay: DecayConstants::default(),
             decimals: DecimalPlaces::default(),
+            decimals_combined: DecimalPlaces::default(),
+            decimals_laser: Default::default(),
             refs_nested: default_refs(),
             uncertainty: unc,
             upb: UpbSettings::default(),
@@ -249,8 +256,23 @@ impl Settings {
             }
         }
         if let Some(v) = read_json(&f("display_settings.json")) {
-            if let Ok(d) = serde_json::from_value::<DecimalPlaces>(v) {
+            if v.get("epma").is_some() {
+                // one set per part
+                let part = |k: &str| v.get(k).cloned().and_then(|x| serde_json::from_value::<DecimalPlaces>(x).ok());
+                if let Some(d) = part("epma") {
+                    s.decimals = d;
+                }
+                if let Some(d) = part("combined") {
+                    s.decimals_combined = d;
+                }
+                if let Some(d) = v.get("laser").cloned().and_then(|x| serde_json::from_value(x).ok()) {
+                    s.decimals_laser = d;
+                }
+            } else if let Ok(d) = serde_json::from_value::<DecimalPlaces>(v) {
+                // one set for everything, as before: each part starts from it
                 s.decimals = d;
+                s.decimals_combined = d;
+                s.decimals_laser = crate::constants::LaserDecimals { fixed: d.laser_fixed, age: d.age, ratio: d.ratio, conc: d.conc, rel_pct: 1 };
             }
         }
         if let Some(Value::Object(o)) = read_json(&f("reference_materials.json")) {
@@ -447,7 +469,7 @@ impl Settings {
 
     pub fn save(&self) -> Result<(), String> {
         self.write("decay_constants.json", &serde_json::to_value(&self.decay).unwrap())?;
-        self.write("display_settings.json", &serde_json::to_value(self.decimals).unwrap())?;
+        self.write("display_settings.json", &json!({"epma": self.decimals, "combined": self.decimals_combined, "laser": self.decimals_laser}))?;
         self.write("reference_materials.json", &Value::Object(self.refs_nested.clone()))?;
         self.write("long_term_uncertainty.json", &serde_json::to_value(&self.uncertainty).unwrap())?;
         self.write("upb_settings.json", &serde_json::to_value(&self.upb).unwrap())?;

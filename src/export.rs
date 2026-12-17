@@ -134,7 +134,7 @@ fn cell(r: &Row, c: &str, dp: &chemchron_core::constants::DecimalPlaces) -> Stri
 }
 
 pub fn write_csv(app: &ChemApp, path: &Path) -> Result<(), String> {
-    let dp = app.settings.decimals;
+    let dp = app.settings.decimals_combined;
     let mut s = String::new();
     for sh in sheets(app) {
         s.push_str(&chemchron_core::table::csv_escape(&sh.name.to_uppercase()));
@@ -166,7 +166,7 @@ pub fn write_csv(app: &ChemApp, path: &Path) -> Result<(), String> {
 
 pub fn write_xlsx(app: &ChemApp, path: &Path) -> Result<(), String> {
     use rust_xlsxwriter::{Color, Format, FormatBorder, Workbook};
-    let dp = app.settings.decimals;
+    let dp = app.settings.decimals_combined;
     let mut wb = Workbook::new();
     let head = Format::new().set_bold().set_font_color(Color::White).set_background_color(Color::RGB(0x3A5F8A)).set_text_wrap().set_border(FormatBorder::Thin);
     let block = Format::new().set_bold().set_font_color(Color::White).set_background_color(Color::RGB(0x24405F));
@@ -233,7 +233,7 @@ fn xml(s: &str) -> String {
 
 /// A plain OpenDocument spreadsheet (one table per sheet, numbers kept as numbers).
 pub fn write_ods(app: &ChemApp, path: &Path) -> Result<(), String> {
-    let dp = app.settings.decimals;
+    let dp = app.settings.decimals_combined;
     let mut content = String::from(r##"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.2"><office:automatic-styles><style:style style:name="h" style:family="table-cell"><style:table-cell-properties fo:background-color="#3a5f8a"/><style:text-properties fo:font-weight="bold" fo:color="#ffffff"/></style:style><style:style style:name="in" style:family="table-cell"><style:table-cell-properties fo:background-color="#2f6b3a"/><style:text-properties fo:color="#f0f0f0"/></style:style><style:style style:name="out" style:family="table-cell"><style:table-cell-properties fo:background-color="#7a3030"/><style:text-properties fo:color="#f0f0f0"/></style:style></office:automatic-styles><office:body><office:spreadsheet>"##);
     for sh in sheets(app) {
         content += &format!("<table:table table:name=\"{}\">", xml(&sh.name.chars().take(31).collect::<String>()));

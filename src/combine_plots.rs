@@ -94,7 +94,7 @@ pub fn page_concordia(app: &mut ChemApp, ui: &mut Ui) {
     } else {
         None
     };
-    let mut fig = plots::concordia(&shown, wetherill, &decay, ca.as_ref(), dc.as_ref(), &app.combine.conc_group.label(), CONCORDIA_RED, t.curve);
+    let mut fig = plots::concordia(&shown, wetherill, &decay, ca.as_ref(), dc.as_ref(), &app.combine.conc_group.label(), CONCORDIA_RED, t.curve, app.combine.conc_view.window);
     if let Some(c) = &ca {
         let (sys, src) = systematic_for(&chemchron_core::pipeline::upb_options(&app.settings, false).systematic, &incl, "concordia", app.settings.upb.systematic_pct);
         let s2 = sys / 100.0 * c.age_ma;

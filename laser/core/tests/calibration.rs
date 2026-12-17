@@ -293,6 +293,12 @@ fn reference_groups_are_recognised_again() {
     }
     s.groups.iter_mut().find(|g| g.id == g610).unwrap().name = "001_610".into();
     let bcr = s.ensure_group("BCR2", GroupKind::Sample);
+    {
+        // an older version left "BCR2" a sample group
+        let g = s.groups.iter_mut().find(|g| g.id == bcr).unwrap();
+        g.kind = GroupKind::Sample;
+        g.rm = None;
+    }
     let n_groups = s.groups.len();
     let r = chemchron_laser_core::project::recognise_references(&mut s);
     assert!(r.linked.iter().any(|(g, m)| g == "002_610" && m == "NIST610"), "{:?}", r.linked);

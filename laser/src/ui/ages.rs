@@ -3,8 +3,13 @@
 //! the accepted value of a reference material), and the age distribution.
 
 use crate::app::TraceApp;
+
+/// An age (or ratio, when the means are of ratios) with the decimals set for its kind.
+fn fmt_kind(v: f64, u: f64, ratio: bool) -> String {
+    theme::fmt_pm_kind(v, u, if ratio { theme::ValueKind::Ratio } else { theme::ValueKind::Age })
+}
 use crate::plot::{self, Frame2};
-use crate::theme::{self, fmt_pm, group_color, stat};
+use crate::theme::{self, group_color, stat};
 use egui::{Pos2, Rect, RichText, Shape, Stroke, Ui};
 use chemchron_laser_core::model::*;
 use chemchron_laser_core::stats::{self, weighted_mean};
@@ -207,7 +212,7 @@ impl TraceApp {
         ui.horizontal(|ui| {
             let (value, mswd, p, n) = w.as_ref().map_or(("–".to_string(), "–".to_string(), "–".to_string(), "0".to_string()), |w| {
                 (
-                    format!("{}{unit}", fmt_pm(w.mean, w.unc2s_mswd)),
+                    format!("{}{unit}", fmt_kind(w.mean, w.unc2s_mswd, ratio)),
                     format!("{:.2}", w.mswd),
                     format!("{:.2}", w.p),
                     w.n.to_string(),
@@ -219,7 +224,7 @@ impl TraceApp {
                 let sys = rm.hypot(lab) * m.mean.abs();
                 let total = m.unc2s_mswd.hypot(sys);
                 let src = self.lab_systematic.as_ref().map_or("primary RM value only".to_string(), |l| l.source.clone());
-                crate::theme::stat_r(ui, &t, "Total, 2s", &format!("{}{unit}", fmt_pm(m.mean, total)), t.text, 200.0).on_hover_text(format!(
+                crate::theme::stat_r(ui, &t, "Total, 2s", &format!("{}{unit}", fmt_kind(m.mean, total, ratio)), t.text, 200.0).on_hover_text(format!(
                     "Weighted mean 2s and the systematic term {:.2} % in quadrature; the systematic term is the primary's accepted value {:.2} % and the lab systematic {:.2} % ({src}), also in quadrature. The same as the totals in Combined results.",
                     100.0 * rm.hypot(lab),
                     100.0 * rm,
@@ -230,7 +235,7 @@ impl TraceApp {
             stat(ui, &t, "p", &p, t.text, 70.0);
             stat(ui, &t, "Analyses", &n, t.text, 70.0);
             if let Some((a, a2)) = accepted {
-                stat(ui, &t, "Accepted, 2s", &fmt_pm(a, a2), t.ok, 180.0);
+                stat(ui, &t, "Accepted, 2s", &fmt_kind(a, a2, ratio), t.ok, 180.0);
                 if let Some(m) = &w {
                     stat(ui, &t, "Difference", &format!("{:+.2} %", 100.0 * (m.mean - a) / a), t.text, 90.0);
                 }
@@ -304,7 +309,7 @@ impl TraceApp {
         if let Some(i) = hover {
             let b = &bars[i];
             let p = response.hover_pos().unwrap_or(rect.center());
-            plot::hover_box(&painter, &t, rect, p, &[b.label.clone(), fmt_pm(b.age, b.unc)]);
+            plot::hover_box(&painter, &t, rect, p, &[b.label.clone(), fmt_kind(b.age, b.unc, y_label.ends_with("ratio"))]);
             if response.clicked() {
                 self.selected = Some(b.id);
             }

@@ -87,6 +87,26 @@ impl Default for DecimalPlaces {
     }
 }
 
+/// Decimal places of the LA-ICP-MS pages.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaserDecimals {
+    /// Fixed decimals; off: two significant digits of each value's uncertainty.
+    pub fixed: bool,
+    pub age: usize,
+    pub ratio: usize,
+    /// Element contents (µg/g).
+    pub conc: usize,
+    /// Relative uncertainties (%).
+    pub rel_pct: usize,
+}
+
+impl Default for LaserDecimals {
+    fn default() -> Self {
+        LaserDecimals { fixed: false, age: 2, ratio: 5, conc: 2, rel_pct: 1 }
+    }
+}
+
 pub const REQUIRED_COLUMNS: [&str; 4] = ["Label", "ThO2", "UO2", "PbO"];
 
 pub const FULL_REE_OXIDES: [&str; 14] = [

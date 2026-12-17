@@ -14,6 +14,12 @@ use std::sync::Arc;
 /// Build a new session from files or folders: read everything, line up the
 /// clocks and make selections.
 pub fn session_from_paths(paths: &[PathBuf], log_override: Option<&Path>) -> Result<Session, String> {
+    session_from_paths_with(paths, log_override, &[])
+}
+
+/// [`session_from_paths`] with a reference-material list of the lab (its codes and
+/// names are recognised in the spot names right away); empty: the built-in list.
+pub fn session_from_paths_with(paths: &[PathBuf], log_override: Option<&Path>, lab_rms: &[refmat::ReferenceMaterial]) -> Result<Session, String> {
     let gathered = io::gather(paths);
     let log_path = log_override.map(Path::to_path_buf).or(gathered.laser_log);
     let imported = io::import_files(&gathered.ms_files, log_path.as_deref())?;
@@ -25,7 +31,7 @@ pub fn session_from_paths(paths: &[PathBuf], log_override: Option<&Path>) -> Res
         paths: gathered.ms_files.iter().map(|p| p.display().to_string()).collect(),
         laser_log: log_path.as_ref().map(|p| p.display().to_string()),
     };
-    let rms = refmat::builtin(&DecayConstants::default());
+    let rms = if lab_rms.is_empty() { refmat::builtin(&DecayConstants::default()) } else { lab_rms.to_vec() };
     let mut session = Session::new(&name, source, imported.inputs, rms);
     session.files = imported.files;
     session.laser_log_file = imported.laser_log_file;

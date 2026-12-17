@@ -134,7 +134,7 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
     let epma = which == Which::Epma;
     let t = app.theme();
     let before_decay = app.settings.decay.clone();
-    let before_dp = app.settings.decimals;
+    let before_dp = (app.settings.decimals, app.settings.decimals_combined, app.settings.decimals_laser);
     let before_th = app.settings.thresholds.clone();
     let mut other = false;
     // groups of the project and groups made here (they have a colour but no analyses yet)
@@ -206,26 +206,49 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
             });
         }
         if epma {
-            section(ui, &t, "Displayed decimal places", |ui| {
-                let dp = &mut s.decimals;
-                egui::Grid::new("dp").show(ui, |ui| {
-                    for (label, v) in [
-                        ("Ages (Ma, %)", &mut dp.age),
-                        ("Oxides (wt%)", &mut dp.wt_pct),
-                        ("apfu", &mut dp.apfu),
-                        ("CSUTPS, end-members", &mut dp.csutps),
-                        ("Site sums", &mut dp.site_sum),
-                        ("Calculated PbO", &mut dp.pb_calc),
-                        ("Laser contents (µg/g)", &mut dp.conc),
-                        ("U–Pb ratios", &mut dp.ratio),
-                    ] {
+            // values are kept in full; these set only what each part shows
+            let grid = |ui: &mut Ui, id: &str, rows: Vec<(&str, &mut usize)>| {
+                egui::Grid::new(id).show(ui, |ui| {
+                    for (label, v) in rows {
                         ui.label(label);
                         ui.add(egui::DragValue::new(v).range(0..=8));
                         ui.end_row();
                     }
                 });
-                ui.checkbox(&mut dp.laser_fixed, "Also on the laser pages (ages, ratios, contents)")
-                    .on_hover_text("Off: the laser pages show each value with two significant digits of its uncertainty");
+            };
+            section(ui, &t, "Decimal places: LA-ICP-MS", |ui| {
+                let dp = &mut s.decimals_laser;
+                ui.checkbox(&mut dp.fixed, "Fixed decimals for ages, ratios and contents")
+                    .on_hover_text("Off: each value with two significant digits of its uncertainty");
+                ui.add_enabled_ui(dp.fixed, |ui| {
+                    grid(ui, "dp_laser", vec![("Ages (Ma)", &mut dp.age), ("U–Pb ratios", &mut dp.ratio), ("Contents (µg/g)", &mut dp.conc)]);
+                });
+                grid(ui, "dp_laser_rel", vec![("Relative uncertainties (%)", &mut dp.rel_pct)]);
+            });
+            section(ui, &t, "Decimal places: EPMA", |ui| {
+                let dp = &mut s.decimals;
+                grid(ui, "dp_epma", vec![
+                    ("Ages (Ma, %)", &mut dp.age),
+                    ("Oxides (wt%)", &mut dp.wt_pct),
+                    ("apfu", &mut dp.apfu),
+                    ("CSUTPS, end-members", &mut dp.csutps),
+                    ("Site sums", &mut dp.site_sum),
+                    ("Calculated PbO", &mut dp.pb_calc),
+                ]);
+            });
+            section(ui, &t, "Decimal places: Combined results (tables, Summary, exports)", |ui| {
+                let dp = &mut s.decimals_combined;
+                grid(ui, "dp_combined", vec![
+                    ("Ages (Ma, %)", &mut dp.age),
+                    ("Oxides (wt%)", &mut dp.wt_pct),
+                    ("apfu", &mut dp.apfu),
+                    ("CSUTPS, end-members", &mut dp.csutps),
+                    ("Site sums", &mut dp.site_sum),
+                    ("Calculated PbO", &mut dp.pb_calc),
+                    ("Laser contents (µg/g)", &mut dp.conc),
+                    ("U–Pb ratios", &mut dp.ratio),
+                ]);
+                chemchron_laser::theme::info(ui, &t, "Every value is kept with all its digits; these settings only change what is shown (and written to the exports of Combined results).");
             });
         }
         if epma {
@@ -373,7 +396,7 @@ pub fn page_settings(app: &mut ChemApp, ui: &mut Ui, which: Which) {
         }
         None => {}
     }
-    let numbers = app.settings.decay != before_decay || app.settings.decimals != before_dp;
+    let numbers = app.settings.decay != before_decay || (app.settings.decimals, app.settings.decimals_combined, app.settings.decimals_laser) != before_dp;
     if numbers || app.settings.thresholds != before_th || other {
         app.save_settings();
     }

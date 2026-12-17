@@ -56,9 +56,10 @@ fn swapped_reference_spots_are_found() {
     let mut s = session_from_paths(&[p], None).unwrap();
     let red = reduce(&s);
     let checks = chemchron_laser_core::drs::calib::spot_checks(&s, &red);
-    // 025_612_2 is the one NIST 612 spot unlike the others
+    // 025_612_2 is the one NIST 612 spot unlike the others; BCR2 is BCR-2G from
+    // the start, and 026_BCR2 is unlike its group too
     let unlike: Vec<&str> = checks.iter().filter(|c| c.unlike).map(|c| c.label.as_str()).collect();
-    assert_eq!(unlike, ["025_612_2"]);
+    assert_eq!(unlike, ["025_612_2", "026_BCR2"]);
     assert!(red.selections.iter().zip(&s.selections).any(|(r, x)| x.label == "025_612_2" && r.flags.iter().any(|f| f.starts_with("Unlike the other 612 spots"))));
     // with the BCR2 spots given their reference material, each of the two looks like the other material
     let bcr = s.groups.iter().position(|g| g.name == "BCR2").expect("BCR2 group");
@@ -82,6 +83,7 @@ fn reading_reference_values_links_bcr2() {
     let mut s = session_from_paths(&[p], None).unwrap();
     let r = chemchron_laser_core::project::read_reference_is(&mut s, true).unwrap();
     assert_eq!(r.element, "Si");
-    assert!(r.linked.iter().any(|(g, m)| g == "BCR2" && m == "BCR-2G"), "{:?}", r.linked);
+    // BCR2 is BCR-2G from the start (a glass named without its trailing G)
+    assert!(s.groups.iter().any(|g| g.name == "BCR2" && g.rm.as_deref() == Some("BCR-2G")), "{:?}", r.linked);
     assert!(r.set.iter().any(|(g, _)| g == "BCR2") && r.set.iter().any(|(g, _)| g == "612"), "{:?}", r.set);
 }

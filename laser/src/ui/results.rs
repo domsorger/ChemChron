@@ -2,7 +2,7 @@
 //! Results: one row per analysis, and a step-by-step view of how any row was calculated.
 
 use crate::app::TraceApp;
-use crate::theme::{self, fmt_pm, fmt_sig, group_color, tag};
+use crate::theme::{self, fmt_age, fmt_sig, group_color, tag};
 use egui::{RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use chemchron_laser_core::drs::te::TeValue;
@@ -446,7 +446,7 @@ impl TraceApp {
                                     let u = m.of_te(v);
                                     let (value, abs) = crate::theme::fmt_pm_parts(v.ppm, u, crate::theme::ValueKind::Content);
                                     let rel = if u.is_finite() && u > 0.0 && v.ppm.is_finite() && v.ppm != 0.0 {
-                                        format!("{:.1}", 100.0 * u / v.ppm.abs())
+                                        crate::theme::fmt_rel(100.0 * u / v.ppm.abs())
                                     } else {
                                         "–".to_string()
                                     };
@@ -564,19 +564,19 @@ impl TraceApp {
             ui.horizontal_wrapped(|ui| {
                 let mut line = format!(
                     "Ages: {} Ma from 206/238, {} Ma from 207/206.",
-                    fmt_pm(u.a68.age, u.a68.prop2s),
-                    fmt_pm(u.a76.age, u.a76.prop2s)
+                    fmt_age(u.a68.age, u.a68.prop2s),
+                    fmt_age(u.a76.age, u.a76.prop2s)
                 );
                 if let Some(c) = &u.common {
                     line.push_str(&format!(
                         "  {} correction: {:.2} % common 206Pb, 206/238 age {} Ma.",
                         c.method,
                         c.f206_pct,
-                        fmt_pm(c.age68, c.age68_2s)
+                        fmt_age(c.age68, c.age68_2s)
                     ));
                 }
                 if let Some(a) = u.a68_th230 {
-                    line.push_str(&format!("  With 230Th correction: {} Ma.", fmt_pm(a.age, a.prop2s)));
+                    line.push_str(&format!("  With 230Th correction: {} Ma.", fmt_age(a.age, a.prop2s)));
                 }
                 ui.label(RichText::new(line).size(12.5));
             });

@@ -777,7 +777,8 @@ impl Session {
         let rm = if kind == GroupKind::Baseline {
             None
         } else {
-            self.rms.iter().find(|m| m.matches_label(name)).map(|m| m.name.clone())
+            // also a glass named without its trailing G (BCR2 → BCR-2G)
+            crate::project::material_for_name(&self.rms, name).map(|m| m.name.clone())
         };
         let kind = if rm.is_some() { GroupKind::ReferenceMaterial } else { kind };
         let color_index = self.groups.iter().filter(|g| g.kind != GroupKind::Baseline).count();

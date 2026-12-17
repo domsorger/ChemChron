@@ -697,6 +697,27 @@ mod tests {
     }
 
     #[test]
+    fn a_code_of_the_lab_list_is_recognised_when_the_data_is_loaded() {
+        let (s0, _) = faint_after_bright();
+        let mut inputs = (*s0.inputs).clone();
+        for k in 0..4 {
+            let on = 20.0 + k as f64 * 60.0;
+            inputs.laser.push(LaserSpot { label: format!("00{k}_GP15"), on, off: on + 40.0, x: 0.0, y: 0.0, spot_size: 50.0, rep_rate: 10.0, fluence: 3.0 });
+        }
+        // the lab list: SyMP-1G with the code GP15 added by hand
+        let mut rms = crate::refmat::builtin(&Default::default());
+        rms.iter_mut().find(|m| m.name == "SyMP-1G").unwrap().aliases.push("GP15".into());
+        let mut s = Session::new("t", SessionSource::Files { paths: Vec::new(), laser_log: None }, inputs.clone(), rms);
+        from_log(&mut s, &AutoOptions::default());
+        let g = s.groups.iter().find(|g| g.kind != GroupKind::Baseline).unwrap();
+        assert_eq!((g.name.as_str(), g.rm.as_deref(), g.kind), ("GP15", Some("SyMP-1G"), GroupKind::ReferenceMaterial));
+        // with the built-in list alone the code means nothing
+        let mut s = Session::new("t", SessionSource::Files { paths: Vec::new(), laser_log: None }, inputs, crate::refmat::builtin(&Default::default()));
+        from_log(&mut s, &AutoOptions::default());
+        assert!(s.groups.iter().all(|g| g.rm.is_none()));
+    }
+
+    #[test]
     fn threshold_separates_two_levels() {
         let mut v = vec![100.0; 100];
         v.extend(vec![100000.0; 100]);

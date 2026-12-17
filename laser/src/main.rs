@@ -76,7 +76,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("ChemChron LA-ICP-MS")
             .with_inner_size([args.size.0, args.size.1])
-            .with_min_inner_size([1180.0, 680.0]),
+            .with_min_inner_size([900.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(

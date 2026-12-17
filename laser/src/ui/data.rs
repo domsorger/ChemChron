@@ -244,7 +244,7 @@ impl TraceApp {
             self.say("Open your own data first; the demo session has its own simulated log.", true);
             return;
         }
-        match project::session_from_paths(&paths, Some(path)) {
+        match project::session_from_paths_with(&paths, Some(path), &self.lab_rms) {
             Ok(session) => {
                 self.session = session;
                 self.recalculate();

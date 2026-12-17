@@ -885,8 +885,8 @@ pub fn overviews(app: &ChemApp, all_types: bool) -> (Vec<Row>, Vec<Row>, bool) {
     let o = if upb { Some(&opts) } else { None };
     let refs = app.settings.refs();
     let s = &app.settings;
-    let mut ro = chemchron_core::overview::reference_overview(&app.data.rows, &refs, &s.decimals, s.reject_outliers, s.rejection_sigma, o);
-    let mut fo = chemchron_core::overview::flag_overview(&app.data.rows, &s.decimals, s.reject_outliers, s.rejection_sigma, o);
+    let mut ro = chemchron_core::overview::reference_overview(&app.data.rows, &refs, &s.decimals_combined, s.reject_outliers, s.rejection_sigma, o);
+    let mut fo = chemchron_core::overview::flag_overview(&app.data.rows, &s.decimals_combined, s.reject_outliers, s.rejection_sigma, o);
     for r in ro.iter_mut() {
         let id = format!("ref:{}", text(r, "Reference"));
         set(r, "Row_ID", jstr(id));
@@ -1023,7 +1023,7 @@ fn page_summary(app: &mut ChemApp, ui: &mut Ui) {
     });
     chemchron_laser::theme::info(ui, &t, "Chemical columns use analyses included in averages (PbO below d.l. left out); U–Pb columns use each laser spot once, without discordant or imprecise spots. Weighted-mean 2σ include the systematic term.");
     let flag_colors = app.group_colors();
-    let dp = app.settings.decimals;
+    let dp = app.settings.decimals_combined;
     let look = Look { t: &t, dp: &dp, flag_colors: &flag_colors, show_bdl_values: true };
     let h = (ui.available_height() - 60.0) / 2.0;
     ui.label(RichText::new(format!("Reference materials ({}) — right-click a row to plot that material", ro.len())).strong());
@@ -1059,7 +1059,7 @@ fn page_summary_composition(app: &mut ChemApp, ui: &mut Ui) {
     let t = app.theme();
     chemchron_laser::theme::info(ui, &t, "Mean oxide (wt%, EPMA) and element (µg/g, laser or imported) contents of each group; analyses left out of averages and values below the detection limit don't count.");
     let flag_colors = app.group_colors();
-    let dp = app.settings.decimals;
+    let dp = app.settings.decimals_combined;
     let look = Look { t: &t, dp: &dp, flag_colors: &flag_colors, show_bdl_values: true };
     let sd = app.combine.summary_sd;
     let (ro, rcols) = composition_overview(app, true, sd);

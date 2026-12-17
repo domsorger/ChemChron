@@ -122,7 +122,7 @@ pub fn page_long_term(app: &mut ChemApp, ui: &mut Ui) {
         }
     });
     let refs = app.settings.refs();
-    let dp = app.settings.decimals;
+    let dp = app.settings.decimals_combined;
     let mineral = app.combine.lt_mineral.clone();
     let flag_colors = app.group_colors();
     let look = Look { t: &t, dp: &dp, flag_colors: &flag_colors, show_bdl_values: true };

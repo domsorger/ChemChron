@@ -36,11 +36,15 @@ impl InterpKind {
             InterpKind::LinearFit => "Linear fit".into(),
             InterpKind::Connect => "Join the dots".into(),
             InterpKind::StepForward => "Step forward".into(),
-            InterpKind::SmoothAuto => "Smoothing spline (auto)".into(),
+            InterpKind::SmoothAuto => "Smoothing spline (auto; a line below 6)".into(),
             InterpKind::SmoothFixed(_) => "Smoothing spline (fixed)".into(),
         }
     }
 }
+
+/// Fewer analyses than this get a straight line instead of the automatic
+/// smoothing spline (with 3 or 4 analyses a spline bends through the scatter).
+pub const AUTO_SPLINE_MIN: usize = 6;
 
 #[derive(Clone, Debug)]
 enum Model {
@@ -147,13 +151,34 @@ pub fn fit(kind: InterpKind, xs: &[f64], ys: &[f64], sigmas: &[f64]) -> Option<C
             } else if n == 2 {
                 let (a, b) = line_fit(&x, &y, &[1.0, 1.0]);
                 Model::Line { a, b }
+            } else if n < AUTO_SPLINE_MIN && kind == InterpKind::SmoothAuto {
+                // too few analyses to tell drift from scatter: a straight line
+                let (a, b) = line_fit(&x, &y, &w);
+                Model::Line { a, b }
             } else {
-                let ll = match kind {
+                let mut ll = match kind {
                     InterpKind::SmoothFixed(l) => l,
                     _ => auto_log_lambda(&x, &y, &w),
                 };
+                let mut spline = Spline::fit(&x, &y, &w, 10f64.powf(ll));
+                if kind == InterpKind::SmoothAuto {
+                    // Analyses often come in pairs before and after a block of
+                    // unknowns; a spline fitted through them swings out into
+                    // the gaps. Stiffen it until it stays within the points
+                    // (± 2 of their typical uncertainty), at worst a straight line.
+                    let lo = y.iter().copied().fold(f64::INFINITY, f64::min) - 2.0 * typical;
+                    let hi = y.iter().copied().fold(f64::NEG_INFINITY, f64::max) + 2.0 * typical;
+                    let swings = |sp: &Spline| (0..=200).any(|i| {
+                        let v = sp.eval(x[0] + (x[n - 1] - x[0]) * i as f64 / 200.0);
+                        v < lo || v > hi
+                    });
+                    while swings(&spline) && ll < 6.0 {
+                        ll += 0.5;
+                        spline = Spline::fit(&x, &y, &w, 10f64.powf(ll));
+                    }
+                }
                 log_lambda = Some(ll);
-                Model::Spline(Spline::fit(&x, &y, &w, 10f64.powf(ll)))
+                Model::Spline(spline)
             }
         }
     };
@@ -389,6 +414,37 @@ fn solve_pentadiagonal(a: &[f64], b: &[f64], c: &[f64], rhs: &[f64]) -> Vec<f64>
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_automatic_spline_stays_within_pairs_of_analyses() {
+        // three pairs of calibration spots with long gaps of unknowns between them
+        let x = [169.0, 240.0, 1890.0, 1993.0, 3789.0, 3912.0];
+        let y = [29.681, 29.201, 31.913, 32.161, 32.148, 32.239];
+        let s = [0.15; 6];
+        let c = fit(InterpKind::SmoothAuto, &x, &y, &s).unwrap();
+        for i in 0..=400 {
+            let v = c.eval(169.0 + (3912.0 - 169.0) * i as f64 / 400.0);
+            assert!((29.201 - 0.3..=32.239 + 0.3).contains(&v), "swings out to {v}");
+        }
+    }
+
+    #[test]
+    fn every_choice_follows_its_name_with_few_analyses() {
+        // four calibration spots, two early and two late, as in a short run
+        let (x, y, s) = ([200.0, 300.0, 1700.0, 1800.0], [33.6, 35.7, 34.0, 35.6], [0.5, 0.5, 0.5, 0.5]);
+        let at = |k: InterpKind, t: f64| fit(k, &x, &y, &s).unwrap().eval(t);
+        let mean = at(InterpKind::Mean, 0.0);
+        for t in [0.0, 500.0, 1000.0, 2500.0] {
+            assert!((at(InterpKind::Mean, t) - mean).abs() < 1e-12);
+        }
+        // a straight line: equal steps give equal changes
+        for k in [InterpKind::LinearFit, InterpKind::SmoothAuto] {
+            let (a, b, c) = (at(k, 400.0), at(k, 900.0), at(k, 1400.0));
+            assert!(((b - a) - (c - b)).abs() < 1e-9, "{k:?} bends with {} analyses", x.len());
+        }
+        assert!((at(InterpKind::Connect, 250.0) - 34.65).abs() < 1e-9);
+        assert_eq!(at(InterpKind::StepForward, 1000.0), 35.7);
+    }
     use super::*;
 
     #[test]

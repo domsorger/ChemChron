@@ -4,7 +4,7 @@
 
 use crate::app::TraceApp;
 use crate::plot::{self, Frame2};
-use crate::theme::{self, fmt_pm, form_row, group_color, section, series_color, tag};
+use crate::theme::{self, fmt_age, form_row, group_color, section, series_color, tag};
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui};
 use std::collections::{BTreeSet, HashMap};
 use chemchron_laser_core::autosel::AutoOptions;
@@ -657,7 +657,7 @@ impl TraceApp {
                     let (detail, detail_color) = if s.excluded {
                         ("left out".to_string(), t.dim)
                     } else {
-                        let age = result.and_then(|r| r.upb.as_ref()).map(|u| fmt_pm(u.a68.age, u.a68.prop2s));
+                        let age = result.and_then(|r| r.upb.as_ref()).map(|u| fmt_age(u.a68.age, u.a68.prop2s));
                         let text = age.unwrap_or_else(|| format!("{:.0} s", s.end - s.start));
                         (text, if flags > 0 { t.warn } else { t.dim })
                     };
@@ -1910,11 +1910,11 @@ impl TraceApp {
                             ui.label(RichText::new(value).size(12.5));
                             ui.end_row();
                         };
-                        row("206/238 age", format!("{} Ma", fmt_pm(u.a68.age, u.a68.prop2s)));
-                        row("207/235 age", format!("{} Ma", fmt_pm(u.a75.age, u.a75.prop2s)));
-                        row("207/206 age", format!("{} Ma", fmt_pm(u.a76.age, u.a76.prop2s)));
+                        row("206/238 age", format!("{} Ma", fmt_age(u.a68.age, u.a68.prop2s)));
+                        row("207/235 age", format!("{} Ma", fmt_age(u.a75.age, u.a75.prop2s)));
+                        row("207/206 age", format!("{} Ma", fmt_age(u.a76.age, u.a76.prop2s)));
                         if let Some(a) = u.a82 {
-                            row("208/232 age", format!("{} Ma", fmt_pm(a.age, a.prop2s)));
+                            row("208/232 age", format!("{} Ma", fmt_age(a.age, a.prop2s)));
                         }
                         row("Discordance", format!("{:.1} %", u.discordance_pct));
                         row("Th/U", theme::fmt_sig(u.th_u, 3));

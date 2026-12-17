@@ -60,6 +60,11 @@ pub struct Table {
 
 /// Which columns the results hold.
 pub fn results_table(session: &Session, red: &Reduction) -> Table {
+    results_table_where(session, red, &|_| true)
+}
+
+/// The results of the analyses that `keep` lets through.
+fn results_table_where(session: &Session, red: &Reduction, keep: &dyn Fn(&Selection) -> bool) -> Table {
     let mut headers: Vec<String> = [
         "Selection", "Group", "Type", "Reference material", "Source", "Left out", "Start (s)", "End (s)",
         "Laser on (s)", "Beam start (s)", "X (um)", "Y (um)", "Spot (um)", "Sweeps", "Flags",
@@ -112,7 +117,7 @@ pub fn results_table(session: &Session, red: &Reduction) -> Table {
     let mut rows = Vec::new();
     for (s, r) in session.selections.iter().zip(&red.selections) {
         let Some(group) = session.group_of(s) else { continue };
-        if group.kind == GroupKind::Baseline {
+        if group.kind == GroupKind::Baseline || !keep(s) {
             continue;
         }
         let mut row = vec![
@@ -523,45 +528,221 @@ pub fn metadata_rows(session: &Session, red: &Reduction) -> Vec<(String, String)
 }
 
 pub fn write_results_csv(session: &Session, red: &Reduction, path: &Path) -> Result<(), String> {
-    let mut out = String::new();
-    for (k, v) in metadata_rows(session, red) {
-        let _ = writeln!(out, "# {k}: {v}");
-    }
-    let t = results_table(session, red);
-    let _ = writeln!(out, "{}", t.headers.iter().map(|h| Cell::Text(h.clone()).csv()).collect::<Vec<_>>().join(","));
-    for row in &t.rows {
-        let _ = writeln!(out, "{}", row.iter().map(Cell::csv).collect::<Vec<_>>().join(","));
-    }
-    std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
-    // inclusions in a file of their own beside it
-    if let Some(text) = inclusion_csv(session, red) {
-        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "results".into());
-        let other = path.with_file_name(format!("{stem}_inclusions.csv"));
-        std::fs::write(&other, text).map_err(|e| format!("{}: {e}", other.display()))?;
-    }
-    Ok(())
+    write_csv_with(session, red, &ExportChoice::default(), path).map(|_| ())
 }
 
 /// One Excel workbook: metadata, results, reference-material checks, group summaries.
 pub fn write_xlsx(session: &Session, red: &Reduction, path: &Path) -> Result<(), String> {
+    write_xlsx_with(session, red, &ExportChoice::default(), path)
+}
+
+/// What an export holds: its sheets, the column blocks of the results and which analyses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportChoice {
+    pub metadata: bool,
+    pub results: bool,
+    pub inclusions: bool,
+    pub qaqc: bool,
+    pub group_ages: bool,
+    /// Results: times, position, spot size, sweeps, flags (label and group always).
+    pub spot_details: bool,
+    pub upb_ratios: bool,
+    pub upb_ages: bool,
+    /// Common-Pb and 230Th corrected ratios and ages.
+    pub corrected: bool,
+    pub trace: bool,
+    /// Analyses that are left out of the calculations.
+    pub left_out: bool,
+    /// Groups not exported (by id).
+    pub skip_groups: std::collections::BTreeSet<u64>,
+}
+
+impl Default for ExportChoice {
+    fn default() -> Self {
+        ExportChoice {
+            metadata: true,
+            results: true,
+            inclusions: true,
+            qaqc: true,
+            group_ages: true,
+            spot_details: true,
+            upb_ratios: true,
+            upb_ages: true,
+            corrected: true,
+            trace: true,
+            left_out: true,
+            skip_groups: Default::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    Always,
+    Spot,
+    Ratios,
+    Ages,
+    Corrected,
+    Trace,
+}
+
+/// The block of every results column (see [`results_table`] for the order).
+fn result_blocks(t: &Table, has_upb: bool) -> Vec<Block> {
+    let mut b = vec![Block::Always; 2];
+    b.extend(std::iter::repeat_n(Block::Spot, 13));
+    if has_upb {
+        b.extend(std::iter::repeat_n(Block::Ratios, 24 + 4));
+        b.extend(std::iter::repeat_n(Block::Ages, 16 + 3));
+        b.extend(std::iter::repeat_n(Block::Corrected, 14 + 2));
+    }
+    while b.len() < t.headers.len() {
+        b.push(Block::Trace);
+    }
+    b
+}
+
+fn keep_columns(t: Table, keep: &[bool]) -> Table {
+    let pick = |v: Vec<Cell>| v.into_iter().zip(keep).filter(|(_, k)| **k).map(|(c, _)| c).collect::<Vec<_>>();
+    Table {
+        headers: t.headers.into_iter().zip(keep).filter(|(_, k)| **k).map(|(h, _)| h).collect(),
+        rows: t.rows.into_iter().map(pick).collect(),
+    }
+}
+
+/// The sheets of an export, by name, as chosen.
+pub fn export_sheets(session: &Session, red: &Reduction, choice: &ExportChoice) -> Vec<(String, Table)> {
+    let skipped: std::collections::BTreeSet<String> = session.groups.iter().filter(|g| choice.skip_groups.contains(&g.id)).map(|g| g.name.clone()).collect();
+    let mut out = Vec::new();
+    if choice.metadata {
+        let rows = metadata_rows(session, red).into_iter().map(|(k, v)| vec![Cell::Text(k), Cell::Text(v)]).collect();
+        out.push(("Metadata".to_string(), Table { headers: vec!["Item".into(), "Value".into()], rows }));
+    }
+    if choice.results {
+        let keep = |s: &Selection| !choice.skip_groups.contains(&s.group) && (choice.left_out || !s.excluded);
+        let t = results_table_where(session, red, &keep);
+        let blocks = result_blocks(&t, red.upb.is_some());
+        let on: Vec<bool> = blocks
+            .iter()
+            .map(|b| match b {
+                Block::Always => true,
+                Block::Spot => choice.spot_details,
+                Block::Ratios => choice.upb_ratios,
+                Block::Ages => choice.upb_ages,
+                Block::Corrected => choice.corrected,
+                Block::Trace => choice.trace,
+            })
+            .collect();
+        out.push(("Results".to_string(), keep_columns(t, &on)));
+    }
+    if choice.inclusions {
+        if let Some(mut t) = inclusion_table(session, red) {
+            t.rows.retain(|r| !matches!(r.get(1), Some(Cell::Text(g)) if skipped.contains(g)));
+            out.push(("Inclusions".to_string(), t));
+        }
+    }
+    if choice.qaqc && !red.qa.rows.is_empty() {
+        let headers = ["Group", "Reference material", "Quantity", "Measured", "2s", "Accepted", "2s", "Difference (%)", "MSWD", "n", "Status"].iter().map(|s| s.to_string()).collect();
+        let rows = red
+            .qa
+            .rows
+            .iter()
+            .filter(|r| !skipped.contains(&r.group))
+            .map(|r| {
+                let mut row = vec![Cell::Text(r.group.clone()), Cell::Text(r.material.clone()), Cell::Text(r.quantity.clone())];
+                row.extend([r.measured, r.measured_2s, r.accepted, r.accepted_2s, r.diff_pct, r.mswd, r.n as f64].map(num));
+                row.push(Cell::Text(qa_label(r.status).to_string()));
+                row
+            })
+            .collect();
+        out.push(("QA-QC".to_string(), Table { headers, rows }));
+    }
+    if choice.group_ages && red.upb.is_some() && !red.qa.groups.is_empty() {
+        let headers = [
+            "Group", "Analyses", "Concordia age (Ma)", "2s", "MSWD", "p",
+            "Mean 206/238 age (Ma)", "2s", "MSWD", "Mean 207/206 age (Ma)", "2s", "MSWD", "Mean 208/232 age (Ma)", "2s", "MSWD",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let rows = red
+            .qa
+            .groups
+            .iter()
+            .filter(|g| !skipped.contains(&g.name))
+            .map(|g| {
+                let c = g.concordia.as_ref();
+                let wm = |w: &Option<crate::stats::WeightedMean>| w.as_ref().map_or([f64::NAN; 3], |w| [w.mean, w.unc2s_mswd, w.mswd]);
+                let (a, b, d) = (wm(&g.wm_a68), wm(&g.wm_a76), wm(&g.wm_a82));
+                let mut row = vec![Cell::Text(g.name.clone()), Cell::Num(g.n as f64)];
+                row.extend(
+                    [
+                        c.map_or(f64::NAN, |c| c.age), c.map_or(f64::NAN, |c| c.unc2s), c.map_or(f64::NAN, |c| c.mswd), c.map_or(f64::NAN, |c| c.p),
+                        a[0], a[1], a[2], b[0], b[1], b[2], d[0], d[1], d[2],
+                    ]
+                    .map(num),
+                );
+                row
+            })
+            .collect();
+        out.push(("Group ages".to_string(), Table { headers, rows }));
+    }
+    out
+}
+
+fn table_csv(t: &Table) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", t.headers.iter().map(|h| Cell::Text(h.clone()).csv()).collect::<Vec<_>>().join(","));
+    for row in &t.rows {
+        let _ = writeln!(out, "{}", row.iter().map(Cell::csv).collect::<Vec<_>>().join(","));
+    }
+    out
+}
+
+/// CSV: the metadata as `#` lines above the results; every other sheet in a file of its own
+/// beside it (…_inclusions.csv, …_qa-qc.csv, …_group_ages.csv). Gives the files written.
+pub fn write_csv_with(session: &Session, red: &Reduction, choice: &ExportChoice, path: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+    let sheets = export_sheets(session, red, choice);
+    let mut main = String::new();
+    let mut written = Vec::new();
+    for (name, t) in &sheets {
+        match name.as_str() {
+            "Metadata" => {
+                for r in &t.rows {
+                    if let [Cell::Text(k), Cell::Text(v)] = r.as_slice() {
+                        let _ = writeln!(main, "# {k}: {v}");
+                    }
+                }
+            }
+            "Results" => main.push_str(&table_csv(t)),
+            _ => {}
+        }
+    }
+    std::fs::write(path, main).map_err(|e| format!("{}: {e}", path.display()))?;
+    written.push(path.to_path_buf());
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "results".into());
+    for (name, t) in &sheets {
+        if name == "Metadata" || name == "Results" {
+            continue;
+        }
+        let other = path.with_file_name(format!("{stem}_{}.csv", name.to_lowercase().replace(' ', "_")));
+        std::fs::write(&other, table_csv(t)).map_err(|e| format!("{}: {e}", other.display()))?;
+        written.push(other);
+    }
+    Ok(written)
+}
+
+/// One Excel workbook with a sheet for each part chosen.
+pub fn write_xlsx_with(session: &Session, red: &Reduction, choice: &ExportChoice, path: &Path) -> Result<(), String> {
     use rust_xlsxwriter::{Format, Workbook};
     let err = |e: rust_xlsxwriter::XlsxError| e.to_string();
     let mut book = Workbook::new();
     let bold = Format::new().set_bold();
-    {
-        let sheet = book.add_worksheet().set_name("Metadata").map_err(err)?;
-        sheet.write_string_with_format(0, 0, "Item", &bold).map_err(err)?;
-        sheet.write_string_with_format(0, 1, "Value", &bold).map_err(err)?;
-        for (i, (k, v)) in metadata_rows(session, red).iter().enumerate() {
-            sheet.write_string(i as u32 + 1, 0, k).map_err(err)?;
-            sheet.write_string(i as u32 + 1, 1, v).map_err(err)?;
-        }
-        sheet.set_column_width(0, 44).map_err(err)?;
-        sheet.set_column_width(1, 110).map_err(err)?;
+    let sheets = export_sheets(session, red, choice);
+    if sheets.is_empty() {
+        return Err("Nothing chosen to export.".into());
     }
-    {
-        let t = results_table(session, red);
-        let sheet = book.add_worksheet().set_name("Results").map_err(err)?;
+    for (name, t) in &sheets {
+        let sheet = book.add_worksheet().set_name(name).map_err(err)?;
         for (c, h) in t.headers.iter().enumerate() {
             sheet.write_string_with_format(0, c as u16, h, &bold).map_err(err)?;
         }
@@ -578,75 +759,68 @@ pub fn write_xlsx(session: &Session, red: &Reduction, path: &Path) -> Result<(),
                 }
             }
         }
-        sheet.set_freeze_panes(1, 1).map_err(err)?;
-    }
-    if let Some(t) = inclusion_table(session, red) {
-        let sheet = book.add_worksheet().set_name("Inclusions").map_err(err)?;
-        for (c, h) in t.headers.iter().enumerate() {
-            sheet.write_string_with_format(0, c as u16, h, &bold).map_err(err)?;
-        }
-        for (r, row) in t.rows.iter().enumerate() {
-            for (c, cell) in row.iter().enumerate() {
-                match cell {
-                    Cell::Text(s) => {
-                        sheet.write_string(r as u32 + 1, c as u16, s).map_err(err)?;
-                    }
-                    Cell::Num(v) => {
-                        sheet.write_number(r as u32 + 1, c as u16, *v).map_err(err)?;
-                    }
-                    Cell::Empty => {}
-                }
-            }
-        }
-        sheet.set_freeze_panes(1, 1).map_err(err)?;
-    }
-    {
-        let sheet = book.add_worksheet().set_name("QA-QC").map_err(err)?;
-        let head = ["Group", "Reference material", "Quantity", "Measured", "2s", "Accepted", "2s", "Difference (%)", "MSWD", "n", "Status"];
-        for (c, h) in head.iter().enumerate() {
-            sheet.write_string_with_format(0, c as u16, *h, &bold).map_err(err)?;
-        }
-        for (i, r) in red.qa.rows.iter().enumerate() {
-            let row = i as u32 + 1;
-            sheet.write_string(row, 0, &r.group).map_err(err)?;
-            sheet.write_string(row, 1, &r.material).map_err(err)?;
-            sheet.write_string(row, 2, &r.quantity).map_err(err)?;
-            for (c, v) in [(3, r.measured), (4, r.measured_2s), (5, r.accepted), (6, r.accepted_2s), (7, r.diff_pct), (8, r.mswd), (9, r.n as f64)] {
-                if v.is_finite() {
-                    sheet.write_number(row, c, v).map_err(err)?;
-                }
-            }
-            sheet.write_string(row, 10, qa_label(r.status)).map_err(err)?;
-        }
-    }
-    {
-        let sheet = book.add_worksheet().set_name("Group ages").map_err(err)?;
-        let head = [
-            "Group", "Analyses", "Concordia age (Ma)", "2s", "MSWD", "p",
-            "Mean 206/238 age (Ma)", "2s", "MSWD", "Mean 207/206 age (Ma)", "2s", "MSWD", "Mean 208/232 age (Ma)", "2s", "MSWD",
-        ];
-        for (c, h) in head.iter().enumerate() {
-            sheet.write_string_with_format(0, c as u16, *h, &bold).map_err(err)?;
-        }
-        for (i, g) in red.qa.groups.iter().enumerate() {
-            let row = i as u32 + 1;
-            sheet.write_string(row, 0, &g.name).map_err(err)?;
-            sheet.write_number(row, 1, g.n as f64).map_err(err)?;
-            let c = g.concordia.as_ref();
-            let wm = |w: &Option<crate::stats::WeightedMean>| w.as_ref().map_or([f64::NAN; 3], |w| [w.mean, w.unc2s_mswd, w.mswd]);
-            let (a, b, d) = (wm(&g.wm_a68), wm(&g.wm_a76), wm(&g.wm_a82));
-            let values = [
-                c.map_or(f64::NAN, |c| c.age), c.map_or(f64::NAN, |c| c.unc2s), c.map_or(f64::NAN, |c| c.mswd), c.map_or(f64::NAN, |c| c.p),
-                a[0], a[1], a[2], b[0], b[1], b[2], d[0], d[1], d[2],
-            ];
-            for (k, v) in values.iter().enumerate() {
-                if v.is_finite() {
-                    sheet.write_number(row, k as u16 + 2, *v).map_err(err)?;
-                }
-            }
+        if name == "Metadata" {
+            sheet.set_column_width(0, 44).map_err(err)?;
+            sheet.set_column_width(1, 110).map_err(err)?;
+        } else if name == "Results" || name == "Inclusions" {
+            sheet.set_freeze_panes(1, 1).map_err(err)?;
         }
     }
     book.save(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// An OpenDocument spreadsheet (LibreOffice, OpenOffice) with a sheet for each part chosen;
+/// numbers stay numbers.
+pub fn write_ods_with(session: &Session, red: &Reduction, choice: &ExportChoice, path: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    let sheets = export_sheets(session, red, choice);
+    if sheets.is_empty() {
+        return Err("Nothing chosen to export.".into());
+    }
+    let mut content = String::from(r##"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.2"><office:automatic-styles><style:style style:name="h" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:spreadsheet>"##);
+    for (name, t) in &sheets {
+        let _ = write!(content, "<table:table table:name=\"{}\"><table:table-row>", xml(name));
+        for h in &t.headers {
+            let _ = write!(content, "<table:table-cell table:style-name=\"h\" office:value-type=\"string\"><text:p>{}</text:p></table:table-cell>", xml(h));
+        }
+        content += "</table:table-row>";
+        for row in &t.rows {
+            content += "<table:table-row>";
+            for c in row {
+                match c {
+                    Cell::Num(v) if v.is_finite() => {
+                        let _ = write!(content, "<table:table-cell office:value-type=\"float\" office:value=\"{v}\"><text:p>{}</text:p></table:table-cell>", c.csv());
+                    }
+                    Cell::Text(s) => {
+                        let _ = write!(content, "<table:table-cell office:value-type=\"string\"><text:p>{}</text:p></table:table-cell>", xml(s));
+                    }
+                    _ => content += "<table:table-cell/>",
+                }
+            }
+            content += "</table:table-row>";
+        }
+        content += "</table:table>";
+    }
+    content += "</office:spreadsheet></office:body></office:document-content>";
+    let manifest = r##"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"##;
+    let e = |e: std::io::Error| format!("{}: {e}", path.display());
+    let z_err = |e: zip::result::ZipError| e.to_string();
+    let f = std::fs::File::create(path).map_err(e)?;
+    let mut z = zip::ZipWriter::new(f);
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    z.start_file("mimetype", stored).map_err(z_err)?;
+    z.write_all(b"application/vnd.oasis.opendocument.spreadsheet").map_err(e)?;
+    z.start_file("content.xml", deflated).map_err(z_err)?;
+    z.write_all(content.as_bytes()).map_err(e)?;
+    z.start_file("META-INF/manifest.xml", deflated).map_err(z_err)?;
+    z.write_all(manifest.as_bytes()).map_err(e)?;
+    z.finish().map_err(z_err)?;
+    Ok(())
 }
 
 pub fn qa_label(s: QaStatus) -> &'static str {

@@ -810,7 +810,7 @@ pub fn apply_row_action(app: &mut ChemApp, ctx: &egui::Context, a: Action, sel: 
     };
     match a {
         Action::Copy => {
-            ctx.copy_text(rowtable::copy_text(&app.data.rows, sel, cols, &app.settings.decimals));
+            ctx.copy_text(rowtable::copy_text(&app.data.rows, sel, cols, &app.display_dp()));
             app.say(format!("Copied {} rows (tab-separated, paste into a spreadsheet).", sel.len()), false);
             return;
         }
@@ -856,7 +856,7 @@ pub fn table_page(app: &mut ChemApp, ui: &mut Ui, id: &str, cols: Vec<String>, s
     let t = app.theme();
     let (vis, sel) = {
         let rows = std::mem::take(&mut app.data.rows);
-        let dp = app.settings.decimals;
+        let dp = app.display_dp();
         let crit = app.settings.upb.criteria();
         let st = pick(app);
         st.criteria = Some(crit);
@@ -873,7 +873,7 @@ pub fn table_page(app: &mut ChemApp, ui: &mut Ui, id: &str, cols: Vec<String>, s
     row_actions(app, ui, &sel, &cols);
     ui.add_space(4.0);
     let flag_colors = app.group_colors();
-    let dp = app.settings.decimals;
+    let dp = app.display_dp();
     let look = Look { t: &t, dp: &dp, flag_colors: &flag_colors, show_bdl_values: app.settings.show_actual_below_dl };
     let mctx = menu_ctx(app);
     let rows = std::mem::take(&mut app.data.rows);

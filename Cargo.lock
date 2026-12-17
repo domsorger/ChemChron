@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron"
-version = "1.2.4"
+version = "1.2.5"
 dependencies = [
  "arboard",
  "chemchron-core",
@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron-core"
-version = "1.2.4"
+version = "1.2.5"
 dependencies = [
  "calamine",
  "regex",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "chemchron-laser"
-version = "1.2.4"
+version = "1.2.5"
 dependencies = [
  "chemchron-laser-core",
  "eframe",
@@ -664,13 +664,14 @@ dependencies = [
 
 [[package]]
 name = "chemchron-laser-core"
-version = "1.2.4"
+version = "1.2.5"
 dependencies = [
  "hdf5-reader",
  "rust_xlsxwriter",
  "serde",
  "serde_json",
  "sha2",
+ "zip",
 ]
 
 [[package]]

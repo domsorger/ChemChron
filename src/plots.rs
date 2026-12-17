@@ -229,6 +229,26 @@ pub fn weighted_mean(bars: &mut [Bar], mean: Option<(f64, f64, f64, f64)>, title
 
 /// Concordia diagram (Wetherill or Tera-Wasserburg) with 95 % ellipses.
 #[allow(clippy::too_many_arguments)]
+/// Points of the concordia between the ages `ta` and `tb`: evenly spaced along the x axis of
+/// the window and in age (so it stays smooth where it turns steeply), sorted by age.
+fn concordia_curve(ta: f64, tb: f64, wx: (f64, f64), age_at: &dyn Fn(f64) -> f64, point: &dyn Fn(f64) -> (f64, f64)) -> Vec<(f64, f64)> {
+    if !(tb > ta) {
+        return Vec::new();
+    }
+    const N: usize = 1200;
+    let (x0, x1) = (wx.0.min(wx.1), wx.0.max(wx.1));
+    let mut ages: Vec<f64> = (0..=N).map(|i| ta + (tb - ta) * i as f64 / N as f64).collect();
+    for i in 0..=N {
+        let t = age_at(x0 + (x1 - x0) * i as f64 / N as f64);
+        if t.is_finite() && t >= ta && t <= tb {
+            ages.push(t);
+        }
+    }
+    ages.sort_by(|a, b| a.total_cmp(b));
+    ages.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+    ages.into_iter().map(point).filter(|p| p.0.is_finite() && p.1.is_finite()).collect()
+}
+
 pub fn concordia(
     pts: &[(usize, f64, f64, f64, f64, f64, Color32, bool, String)],
     wetherill: bool,
@@ -238,6 +258,7 @@ pub fn concordia(
     title: &str,
     curve_color: Color32,
     accent: Color32,
+    window: Option<((f64, f64), (f64, f64))>,
 ) -> Figure {
     let (xl, yl) = if wetherill { ("²⁰⁷Pb/²³⁵U", "²⁰⁶Pb/²³⁸U") } else { ("²³⁸U/²⁰⁶Pb", "²⁰⁷Pb/²⁰⁶Pb") };
     let mut f = Figure::new(title, xl, yl);
@@ -249,29 +270,41 @@ pub fn concordia(
         f.items.push(Item::Marker { x: *x, y: *y, color: col, size: 1.5, hollow: !*used, id: Some(*id), hover: vec![label.clone(), format!("{xl} {}", fmt5(*x)), format!("{yl} {}", fmt5(*y))] });
     }
     f.fit(0.08);
-    // concordia curve over the visible ages
+    // the visible window: the zoomed one, else the data
+    let (wx, wy) = window.unwrap_or((f.x, f.y));
+    // concordia curve over the whole visible window, dense enough to look continuous
     let (l8, l5) = (c.lambda_238, c.lambda_235);
-    let age_at = |x: f64| if wetherill { (x.max(1e-12)).ln_1p() / l5 } else { (1.0 / x.max(1e-12)).ln_1p() / l8 };
-    let (ta, tb) = {
-        let a = age_at(f.x.0.max(1e-9));
-        let b = age_at(f.x.1);
-        (a.min(b).max(1e5), a.max(b).min(4.6e9))
+    const T_MAX: f64 = 1.0e10;
+    let age_at = |x: f64| -> f64 {
+        if wetherill {
+            if x <= 0.0 { 0.0 } else { x.ln_1p() / l5 }
+        } else if x <= 0.0 {
+            T_MAX
+        } else {
+            (1.0 / x).ln_1p() / l8
+        }
     };
-    let curve: Vec<(f64, f64)> = (0..=300)
-        .map(|i| {
-            let t = ta + (tb - ta) * i as f64 / 300.0;
-            if wetherill { concordia::wetherill_point(t, l8, l5) } else { concordia::tw_point(t, l8, l5) }
-        })
-        .collect();
-    f.line(curve, curve_color, 1.8);
-    // age ticks
+    let point = |t: f64| if wetherill { concordia::wetherill_point(t, l8, l5) } else { concordia::tw_point(t, l8, l5) };
+    let (ta, tb) = {
+        let a = age_at(wx.0);
+        let b = age_at(wx.1);
+        (a.min(b).max(0.0), a.max(b).min(T_MAX))
+    };
+    let curve = concordia_curve(ta, tb, wx, &age_at, &point);
+    if curve.len() >= 2 {
+        f.line(curve, curve_color, 1.8);
+    }
+    // age ticks along the visible part
     let span_ma = (tb - ta) / 1e6;
-    let step = [10.0, 20.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0].into_iter().find(|s| span_ma / s <= 10.0).unwrap_or(1000.0);
-    let mut t = (ta / 1e6 / step).ceil() * step;
-    while t * 1e6 <= tb {
-        let p = if wetherill { concordia::wetherill_point(t * 1e6, l8, l5) } else { concordia::tw_point(t * 1e6, l8, l5) };
-        f.items.push(Item::Marker { x: p.0, y: p.1, color: curve_color, size: 2.5, hollow: false, id: None, hover: vec![format!("{t:.0} Ma")] });
-        f.items.push(Item::Text { x: p.0, y: p.1, text: format!("  {t:.0}"), color: curve_color, size: 11.5, bold: true, align: egui::Align::Min });
+    let step = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0].into_iter().find(|s| span_ma / s <= 10.0).unwrap_or(2000.0);
+    let inside = |p: (f64, f64)| p.0 >= wx.0.min(wx.1) && p.0 <= wx.0.max(wx.1) && p.1 >= wy.0.min(wy.1) && p.1 <= wy.0.max(wy.1);
+    let mut t = ((ta / 1e6 / step).ceil() * step).max(step);
+    while t * 1e6 <= tb && tb > ta {
+        let p = point(t * 1e6);
+        if inside(p) {
+            f.items.push(Item::Marker { x: p.0, y: p.1, color: curve_color, size: 2.5, hollow: false, id: None, hover: vec![format!("{t:.0} Ma")] });
+            f.items.push(Item::Text { x: p.0, y: p.1, text: format!("  {t:.0}"), color: curve_color, size: 11.5, bold: true, align: egui::Align::Min });
+        }
         t += step;
     }
     if let Some(ca) = ca {
@@ -302,7 +335,7 @@ pub fn concordia(
                 })
                 .collect()
         } else {
-            let (a, b) = (f.x.0.min(0.0), f.x.1);
+            let (a, b) = (wx.0.min(0.0), wx.1.max(f.x.1));
             vec![(a, d.fit.a + d.fit.b * a), (b, d.fit.a + d.fit.b * b)]
         };
         f.dashed(line, accent, 1.5);
@@ -669,6 +702,30 @@ pub fn long_term_plot(points: &[LogPoint], title: &str, colors: &BTreeMap<String
 
 #[cfg(test)]
 mod kde_tests {
+
+    #[test]
+    fn the_concordia_runs_through_the_whole_window_when_zoomed_out() {
+        use super::*;
+        let c = DecayConstants::default();
+        // two spots near 400 Ma
+        let p = |id: usize, t: f64| {
+            let (x, y) = concordia::wetherill_point(t * 1e6, c.lambda_238, c.lambda_235);
+            (id, x, 0.01 * x, y, 0.01 * y, 0.5, Color32::RED, true, String::new())
+        };
+        let pts = vec![p(0, 400.0), p(1, 420.0)];
+        for (wetherill, window) in [(true, ((0.0, 12.0), (0.0, 0.5))), (false, ((0.5, 40.0), (0.03, 0.3)))] {
+            let f = concordia(&pts, wetherill, &c, None, None, "", Color32::RED, Color32::BLUE, Some(window));
+            let curve = f.items.iter().find_map(|i| match i { Item::Line { pts, width, .. } if *width == 1.8 => Some(pts.clone()), _ => None }).expect("curve");
+            let (x0, x1) = window.0;
+            let lo = curve.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+            let hi = curve.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+            assert!(lo <= x0 + 0.01 * (x1 - x0) && hi >= x1 - 0.01 * (x1 - x0), "{wetherill}: {lo}..{hi}");
+            // no gap wider than a fraction of the window
+            for w in curve.windows(2) {
+                assert!((w[1].0 - w[0].0).abs() <= 0.01 * (x1 - x0), "{wetherill}: gap {:?}", w);
+            }
+        }
+    }
 
     #[test]
     fn a_zoomed_ternary_holds_every_analysis_in_its_corner() {

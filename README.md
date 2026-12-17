@@ -95,6 +95,9 @@ Each part also works on its own.
   the inclusions of an assemblage (mixtures against their inclusion share,
   read at 100 % inclusion).
 - Quality page: secondary reference materials against their accepted values.
+- Export of the results as Excel, ODS or CSV, with tick boxes for the sheets
+  (metadata, results, inclusions, QA-QC, group ages), the column blocks and
+  the groups; IsoplotR input.
 
 **EPMA**
 - Chemical ages from ThO₂, UO₂ and PbO with full uncertainty propagation.
@@ -112,6 +115,8 @@ Each part also works on its own.
   against distance (from the stage positions, or a step), EPMA and laser together,
   quantities on a left and a right axis.
 - Long-term logs of the reference materials (chemical and U–Pb).
+- Decimal places set separately for the laser pages, the EPMA pages and
+  Combined results (Settings > Display settings); values are always kept in full.
 - Export of tables, IsoplotR input and all figures of a project in one go.
 
 **Uncertainties (the same in every part)**

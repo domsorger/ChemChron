@@ -287,6 +287,11 @@ impl ChemApp {
         self.laser.set_excess_rule(chemchron_laser_core::model::ExcessRule { manual_2s_pct: manual, excluded });
     }
 
+    /// Decimal places of the tables shown now: Combined results' or the EPMA part's.
+    pub fn display_dp(&self) -> chemchron_core::constants::DecimalPlaces {
+        if self.part == Part::Combine { self.settings.decimals_combined } else { self.settings.decimals }
+    }
+
     /// The mineral of the open laser session (most of its sample groups).
     pub fn laser_mineral(&self) -> String {
         let s = &self.laser.session;
@@ -568,12 +573,13 @@ impl ChemApp {
         // the laser pages use the display decimals when they are to be fixed
         {
             use std::sync::atomic::Ordering;
-            let dp = &self.settings.decimals;
-            let fixed = |d: usize| if dp.laser_fixed { d } else { usize::MAX };
+            let dp = &self.settings.decimals_laser;
+            let fixed = |d: usize| if dp.fixed { d } else { usize::MAX };
             let slots = &chemchron_laser::theme::FIXED_DECIMALS;
             slots[0].store(fixed(dp.age), Ordering::Relaxed);
             slots[1].store(fixed(dp.ratio), Ordering::Relaxed);
             slots[2].store(fixed(dp.conc), Ordering::Relaxed);
+            chemchron_laser::theme::REL_DECIMALS.store(dp.rel_pct, Ordering::Relaxed);
         }
         if self.laser.request_push {
             self.laser.request_push = false;

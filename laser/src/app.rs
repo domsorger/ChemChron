@@ -11,6 +11,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use chemchron_laser_core::drs::{self, Reduction, SeriesKey};
 use chemchron_laser_core::model::*;
+use chemchron_laser_core::refmat::ReferenceMaterial;
 use chemchron_laser_core::{project, synthetic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,6 +155,9 @@ pub struct TraceApp {
     frame_count: u64,
     /// Shown inside ChemChron: no title, theme switch or close prompt of its own.
     pub embedded: bool,
+    /// The lab's reference materials (inside ChemChron), recognised in the spot names of new
+    /// data right away; empty: the built-in list.
+    pub lab_rms: Vec<ReferenceMaterial>,
 }
 
 struct ScreenshotJob {
@@ -212,6 +216,7 @@ impl TraceApp {
             screenshot: None,
             frame_count: 0,
             embedded: false,
+            lab_rms: Vec::new(),
         };
         app.after_session_replaced();
         app.apply_theme(ctx);
@@ -413,7 +418,7 @@ impl TraceApp {
 
     /// Open data or a session right away, used at start-up from the command line.
     pub fn open_blocking(&mut self, paths: &[PathBuf]) {
-        let result = load_any(paths);
+        let result = load_any(paths, &self.lab_rms);
         self.take_session(result);
     }
 
@@ -441,8 +446,9 @@ impl TraceApp {
     pub fn start_import(&mut self, paths: Vec<PathBuf>) {
         let (tx, rx) = channel();
         self.import_job = Some(rx);
+        let rms = self.lab_rms.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(load_any(&paths));
+            let _ = tx.send(load_any(&paths, &rms));
         });
     }
 
@@ -900,7 +906,7 @@ pub fn sanitize(name: &str) -> String {
 }
 
 /// A saved session, or data files and folders.
-pub fn load_any(paths: &[PathBuf]) -> Result<Session, String> {
+pub fn load_any(paths: &[PathBuf], lab_rms: &[ReferenceMaterial]) -> Result<Session, String> {
     if let [one] = paths {
         if one.is_file() && one.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
             let loaded = project::load_session(one)?;
@@ -913,5 +919,5 @@ pub fn load_any(paths: &[PathBuf]) -> Result<Session, String> {
             return Ok(session);
         }
     }
-    project::session_from_paths(paths, None)
+    project::session_from_paths_with(paths, None, lab_rms)
 }

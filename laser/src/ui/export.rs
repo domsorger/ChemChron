@@ -5,13 +5,13 @@ use crate::app::{sanitize, TraceApp};
 use crate::theme::{form_row, group_color, section};
 use egui::{RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use std::collections::BTreeSet;
 use chemchron_laser_core::export;
 use chemchron_laser_core::model::*;
 
 #[derive(Default)]
 pub struct ExportState {
-    pub skip: BTreeSet<u64>,
+    /// What the tables hold (sheets, column blocks, analyses); the groups left out also apply to IsoplotR.
+    pub choice: export::ExportChoice,
 }
 
 impl TraceApp {
@@ -69,64 +69,121 @@ impl TraceApp {
     fn export_files(&mut self, ui: &mut Ui) {
         let t = self.theme();
         let stem = sanitize(&self.session.name);
-        section(ui, &t, "Results", |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Excel workbook…").on_hover_text("Metadata, results, reference-material checks, group ages and (if there are any) the host-subtracted inclusions on separate sheets").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.xlsx")).add_filter("Excel", &["xlsx"]).save_file() {
-                        match export::write_xlsx(&self.session, &self.red, &path) {
-                            Ok(()) => self.say(format!("Saved {}", path.display()), false),
-                            Err(e) => self.say(e, true),
-                        }
-                    }
-                }
-                if ui.button("CSV with metadata…").on_hover_text("The results; host-subtracted inclusions go to a second file …_inclusions.csv beside it").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.csv")).add_filter("CSV", &["csv"]).save_file() {
-                        match export::write_results_csv(&self.session, &self.red, &path) {
-                            Ok(()) => self.say(format!("Saved {}", path.display()), false),
-                            Err(e) => self.say(e, true),
-                        }
-                    }
-                }
-            });
-        });
-        let groups: Vec<(u64, String, [u8; 3])> = self
-            .session
-            .groups
-            .iter()
-            .filter(|g| g.kind != GroupKind::Baseline && !self.session.rm_of(g.id).is_some_and(|m| m.matrix == "Glass"))
-            .map(|g| (g.id, g.name.clone(), g.color))
-            .collect();
-        section(ui, &t, "IsoplotR input", |ui| {
-            ui.label(RichText::new("U-Pb formats 1 and 2, with propagated uncertainties at 1 sigma, IsoplotR's default.").color(t.dim).size(12.0));
+        let groups: Vec<(u64, String, [u8; 3])> = self.session.groups.iter().filter(|g| g.kind != GroupKind::Baseline).map(|g| (g.id, g.name.clone(), g.color)).collect();
+        let has_upb = self.red.upb.is_some();
+        let has_te = self.red.te.is_some();
+        let has_inclusions = self.session.selections.iter().any(|s| s.inclusion.is_some());
+        section(ui, &t, "Analyses", |ui| {
+            ui.label(RichText::new("Groups in the tables and the IsoplotR input").color(t.dim).size(12.0));
             ui.horizontal_wrapped(|ui| {
                 for (id, name, color) in &groups {
-                    let mut on = !self.export.skip.contains(id);
+                    let mut on = !self.export.choice.skip_groups.contains(id);
                     // colour and tick box stay together when the row wraps
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                         ui.painter().rect_filled(r, 2, group_color(*color));
                         if ui.checkbox(&mut on, name).changed() {
                             if on {
-                                self.export.skip.remove(id);
+                                self.export.choice.skip_groups.remove(id);
                             } else {
-                                self.export.skip.insert(*id);
+                                self.export.choice.skip_groups.insert(*id);
                             }
                         }
                     });
                 }
             });
-            let chosen: Vec<u64> = groups.iter().map(|g| g.0).filter(|g| !self.export.skip.contains(g)).collect();
             ui.horizontal(|ui| {
-                if ui.button("Wetherill (format 1)…").clicked() {
-                    let text = export::isoplotr_text(&self.session, &self.red, export::IsoplotFormat::Wetherill, &chosen);
-                    self.write_text(&format!("{stem}_isoplotr_wetherill.csv"), ("CSV", &["csv"]), text);
+                if ui.small_button("All").clicked() {
+                    self.export.choice.skip_groups.clear();
                 }
-                if ui.button("Tera-Wasserburg (format 2)…").clicked() {
-                    let text = export::isoplotr_text(&self.session, &self.red, export::IsoplotFormat::TeraWasserburg, &chosen);
-                    self.write_text(&format!("{stem}_isoplotr_tw.csv"), ("CSV", &["csv"]), text);
+                if ui.small_button("None").clicked() {
+                    self.export.choice.skip_groups = groups.iter().map(|g| g.0).collect();
+                }
+                ui.checkbox(&mut self.export.choice.left_out, "Left-out analyses").on_hover_text("Analyses left out of the calculations, marked \"yes\" in the column Left out");
+            });
+        });
+        section(ui, &t, "Results tables", |ui| {
+            let c = &mut self.export.choice;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Sheets").color(t.dim));
+                ui.checkbox(&mut c.metadata, "Metadata").on_hover_text("Method, settings and reference values (in a CSV: the # lines above the results)");
+                ui.checkbox(&mut c.results, "Results").on_hover_text("One row per analysis");
+                if has_inclusions {
+                    ui.checkbox(&mut c.inclusions, "Inclusions").on_hover_text("Host-subtracted inclusions and assemblage means");
+                }
+                ui.checkbox(&mut c.qaqc, "QA-QC").on_hover_text("Reference materials against their accepted values");
+                if has_upb {
+                    ui.checkbox(&mut c.group_ages, "Group ages").on_hover_text("Concordia age and weighted means of every group");
+                }
+            });
+            ui.add_enabled_ui(c.results, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Columns").color(t.dim));
+                    ui.checkbox(&mut c.spot_details, "Spot details").on_hover_text("Type, reference material, times, position, spot size, sweeps and flags (label and group always)");
+                    if has_upb {
+                        ui.checkbox(&mut c.upb_ratios, "U–Pb ratios").on_hover_text("Ratios with every uncertainty, n, outliers and the error correlations");
+                        ui.checkbox(&mut c.upb_ages, "U–Pb ages").on_hover_text("Ages with every uncertainty, discordance, Th/U and f206");
+                        ui.checkbox(&mut c.corrected, "Common-Pb / ²³⁰Th corrected").on_hover_text("Ratios and ages after the common-Pb and ²³⁰Th corrections");
+                    }
+                    if has_te {
+                        ui.checkbox(&mut c.trace, "Trace elements").on_hover_text("Contents with each uncertainty (also in %), detection limit, n and outliers");
+                    }
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (label, ext, tip) in [
+                    ("Export to .xlsx…", "xlsx", "Excel workbook, one sheet for each part ticked"),
+                    ("Export to .ods…", "ods", "OpenDocument spreadsheet (LibreOffice), one sheet for each part ticked"),
+                    ("Export to .csv…", "csv", "The results with the metadata as # lines; the other parts ticked go to files of their own beside it"),
+                ] {
+                    if ui.button(label).on_hover_text(tip).clicked() {
+                        let filter = match ext {
+                            "xlsx" => "Excel",
+                            "ods" => "OpenDocument spreadsheet",
+                            _ => "CSV",
+                        };
+                        if let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.{ext}")).add_filter(filter, &[ext]).save_file() {
+                            let choice = self.export.choice.clone();
+                            let r = match ext {
+                                "xlsx" => export::write_xlsx_with(&self.session, &self.red, &choice, &path).map(|_| format!("Saved {}", path.display())),
+                                "ods" => export::write_ods_with(&self.session, &self.red, &choice, &path).map(|_| format!("Saved {}", path.display())),
+                                _ => export::write_csv_with(&self.session, &self.red, &choice, &path).map(|files| {
+                                    if files.len() > 1 { format!("Saved {} and {} more file(s) beside it", path.display(), files.len() - 1) } else { format!("Saved {}", path.display()) }
+                                }),
+                            };
+                            match r {
+                                Ok(m) => self.say(m, false),
+                                Err(e) => self.say(e, true),
+                            }
+                        }
+                    }
                 }
             });
         });
+        let iso_groups: Vec<u64> = self
+            .session
+            .groups
+            .iter()
+            .filter(|g| g.kind != GroupKind::Baseline && !self.session.rm_of(g.id).is_some_and(|m| m.matrix == "Glass"))
+            .map(|g| g.id)
+            .filter(|g| !self.export.choice.skip_groups.contains(g))
+            .collect();
+        if has_upb {
+            section(ui, &t, "IsoplotR input", |ui| {
+                ui.label(RichText::new("U-Pb formats 1 and 2, with propagated uncertainties at 1 sigma, IsoplotR's default. The groups ticked above, without glasses and left-out analyses.").color(t.dim).size(12.0));
+                let chosen = &iso_groups;
+                ui.horizontal(|ui| {
+                    if ui.button("Wetherill (format 1)…").clicked() {
+                        let text = export::isoplotr_text(&self.session, &self.red, export::IsoplotFormat::Wetherill, chosen);
+                        self.write_text(&format!("{stem}_isoplotr_wetherill.csv"), ("CSV", &["csv"]), text);
+                    }
+                    if ui.button("Tera-Wasserburg (format 2)…").clicked() {
+                        let text = export::isoplotr_text(&self.session, &self.red, export::IsoplotFormat::TeraWasserburg, chosen);
+                        self.write_text(&format!("{stem}_isoplotr_tw.csv"), ("CSV", &["csv"]), text);
+                    }
+                });
+            });
+        }
         if self.embedded {
             // inside ChemChron the session is saved from the header ("Save laser session")
             section(ui, &t, "Combined results", |ui| {

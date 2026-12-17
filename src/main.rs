@@ -100,7 +100,7 @@ fn main() -> eframe::Result {
     }
     let size = args.size.unwrap_or((1480.0, 920.0));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("ChemChron").with_icon(std::sync::Arc::new(chemchron::icon::icon_data())).with_drag_and_drop(true).with_inner_size([size.0, size.1]).with_min_inner_size([1180.0, 680.0]),
+        viewport: egui::ViewportBuilder::default().with_title("ChemChron").with_icon(std::sync::Arc::new(chemchron::icon::icon_data())).with_drag_and_drop(true).with_inner_size([size.0, size.1]).with_min_inner_size([900.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(

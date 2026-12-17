@@ -3,7 +3,7 @@
 
 use crate::app::TraceApp;
 use crate::plot::{self, Frame2, View};
-use crate::theme::{self, fmt_pm, group_color, section};
+use crate::theme::{self, fmt_age, group_color, section};
 use egui::{Align2, FontId, Pos2, RichText, Shape, Stroke, Ui};
 use chemchron_laser_core::geochron::{concordia_age, ellipse, ConcordiaPoint};
 use chemchron_laser_core::model::*;
@@ -239,7 +239,7 @@ impl TraceApp {
             }
             plot::hover_box(&painter, &t, rect, f.pos(p.point.x, p.point.y), &[
                 p.label.clone(),
-                format!("206/238 age {} Ma", fmt_pm(p.age, p.age_2s)),
+                format!("206/238 age {} Ma", fmt_age(p.age, p.age_2s)),
                 format!("Discordance {:.1} %", p.disc),
             ]);
         }
@@ -282,7 +282,7 @@ impl TraceApp {
                     self.signal.live_group_view = g;
                 }
             });
-            ui.label(RichText::new(format!("{}: {} Ma, disc. {:.1} %", me.label, fmt_pm(me.age, me.age_2s), me.disc)).strong().size(12.0));
+            ui.label(RichText::new(format!("{}: {} Ma, disc. {:.1} %", me.label, fmt_age(me.age, me.age_2s), me.disc)).strong().size(12.0));
             // window: around the analysis (2.5× its ellipse), or its whole group
             let p = me.point;
             let ((mut x0, mut x1), (mut y0, mut y1)) = ((p.x - 2.5 * p.sx, p.x + 2.5 * p.sx), (p.y - 2.5 * p.sy, p.y + 2.5 * p.sy));
@@ -409,12 +409,12 @@ impl TraceApp {
                     }
                 });
                 if let Some(c) = age {
-                    ui.label(RichText::new(format!("Concordia age {} Ma", fmt_pm(c.age, c.unc2s))).size(13.0));
+                    ui.label(RichText::new(format!("Concordia age {} Ma", fmt_age(c.age, c.unc2s))).size(13.0));
                     let mswd_color = if c.mswd > 2.5 { t.warn } else { t.dim };
                     ui.label(RichText::new(format!("MSWD {:.2}, p = {:.2}", c.mswd, c.p)).color(mswd_color).size(12.0));
                 }
                 if let Some(w) = stats.and_then(|s| s.wm_a82.as_ref()) {
-                    ui.label(RichText::new(format!("208/232 mean {} Ma", fmt_pm(w.mean, w.unc2s_mswd))).color(t.dim).size(12.0));
+                    ui.label(RichText::new(format!("208/232 mean {} Ma", fmt_age(w.mean, w.unc2s_mswd))).color(t.dim).size(12.0));
                 }
             });
             ui.add_space(6.0);
